@@ -106,7 +106,7 @@ jkl/collector.py      live poller and fixture ingestion (shared handler)
 jkl/replay.py         no-lookahead replay, gap recomputation, digest
 jkl/sim.py            deterministic synthetic exchange + fixture builder
 jkl/cli.py            python -m jkl ...
-tests/                47 tests (46 offline + 1 live, opt-in)
+tests/                48 tests (47 offline + 1 live, opt-in)
 docs/MILESTONE2_DESIGN.md
 ```
 
