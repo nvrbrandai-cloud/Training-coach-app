@@ -1,0 +1,2 @@
+# Fixtures are byte-exact test inputs; never convert line endings on Windows checkouts.
+jarvis_kalshi_lab/tests/fixtures/*.jsonl -text
