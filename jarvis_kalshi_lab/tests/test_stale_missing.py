@@ -58,11 +58,11 @@ class StaleMissingTests(unittest.TestCase):
         self.assertIsNotNone(v.quote.yes_ask)
         self.assertEqual(v.flags, ("YES_BID_MISSING",))
 
-    def test_rate_limit_backoff(self):
-        self.assertEqual(len(self.kinds("rate_limited")), 1)
-        n = self.conn.execute("SELECT COUNT(*) FROM raw_responses WHERE recv_us > ? AND recv_us < ?",
-                              (us("2026-12-01T22:21:50.040Z"), us("2026-12-01T22:21:53.040Z"))).fetchone()[0]
-        self.assertEqual(n, 0)
+    def test_rate_limit_backoff_is_per_endpoint(self):
+        self.assertEqual(len(self.kinds("rate_limited")), 1)   # the list got a 429 with Retry-After: 3
+        books = self.conn.execute("SELECT COUNT(*) FROM quotes WHERE source='orderbook' AND recv_us > ? AND recv_us < ?",
+                                  (us("2026-12-01T22:21:50.040Z"), us("2026-12-01T22:21:53.040Z"))).fetchone()[0]
+        self.assertEqual(books, 2)                                              # orderbook polling continued
 
     def test_summary_counts(self):
         s, _ = summarize(self.conn, list(replay(self.conn)))

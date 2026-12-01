@@ -42,7 +42,7 @@ class Collector:
         self.last_settle_poll = {}
         self.last_skew_flag_us = None
         self.last_cache_flag_us = None
-        self.backoff_until_us = 0
+        self.backoff_until_us = {}   # endpoint kind -> time; list and orderbook are rate-limited separately
 
     # ------------------------------------------------------------------ helpers
     def qe(self, kind, at_us, ticker=None, start_us=None, end_us=None, once=False, **detail):
@@ -88,7 +88,7 @@ class Collector:
         if resp.status == 429:
             ra = resp.headers.get("retry-after")
             wait = float(ra) if ra and ra.replace(".", "", 1).isdigit() else self.cfg.rate_limit_backoff_s
-            self.backoff_until_us = t + int(wait * S)
+            self.backoff_until_us[_kind(resp.path)] = t + int(wait * S)
             self.qe("rate_limited", t, path=resp.path, wait_s=wait)
         elif not resp.ok:
             self.qe("http_error" if resp.status else "poll_error", t,
@@ -230,27 +230,28 @@ class Collector:
                 return True   # rollover in progress or target not yet published
         return now - self.last_list_attempt_us >= self.cfg.list_interval_s * S
 
+    def _backing_off(self, kind):
+        return self.clock() < self.backoff_until_us.get(kind, 0)
+
     def cycle(self):
         cycle_start = self.clock()   # schedule from the cycle start so request latency doesn't drift cadence
-        if cycle_start < self.backoff_until_us:
-            return
-        if self._need_list(self.clock()):
+        if self._need_list(self.clock()) and not self._backing_off("list"):
             self.last_list_attempt_us = self.clock()
             # /markets is CDN-cached (max-age=15). min_close_ts is a documented filter; a per-second value
             # both excludes already-closed contracts and gives a fresh cache key so we read origin data.
             self.handle(self.client.get("/markets", {"series_ticker": config.SERIES_TICKER, "status": "open",
                                                      "limit": 10, "min_close_ts": self.clock() // S}))
         for tk in sorted(self.open_tickers):
-            if self.clock() < self.backoff_until_us:
-                return
+            if self._backing_off("book"):
+                break
             close = self.contracts[tk]["close_time_us"]
             if close is not None and self.clock() >= close:
                 continue  # past cutoff: no tradeable quote can exist
             self.handle(self.client.get(f"/markets/{tk}/orderbook", {"depth": self.cfg.orderbook_depth}))
         for tk in self.pending_settlements(self.clock()):
             if cycle_start - self.last_settle_poll.get(tk, 0) >= self.cfg.settle_poll_s * S:
-                if self.clock() < self.backoff_until_us:
-                    return
+                if self._backing_off("market"):
+                    break
                 self.last_settle_poll[tk] = cycle_start
                 self.handle(self.client.get(f"/markets/{tk}"))
 
@@ -295,6 +296,12 @@ class Collector:
         nq = c.execute("SELECT COUNT(*) FROM quality_events WHERE run_id=?", (self.run_id,)).fetchone()[0]
         parts.append(f"pending_settle={len(self.pending_settlements(self.clock()))} quality_events={nq}")
         return " | ".join(parts)
+
+
+def _kind(path):
+    if path == "/markets":
+        return "list"
+    return "book" if path.endswith("/orderbook") else "market"
 
 
 def _ticker_from_path(path):

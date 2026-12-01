@@ -84,6 +84,30 @@ class CollectorRestartTests(unittest.TestCase):
         lists1 = conn.execute("SELECT COUNT(*) FROM raw_responses WHERE path='/markets'").fetchone()[0]
         self.assertEqual(lists1, lists0 + 1)
 
+    def test_list_429_backs_off_list_only(self):
+        conn = load("rollover")
+        clock = SimClock(us("2026-12-01T22:01:00Z"))
+        ex = SimExchange([SimContract("2026-12-01T22:15:00Z", 60315.38)], clock)
+
+        def limited(url, headers, timeout):
+            status, hdr, body = ex.transport(url, headers, timeout)
+            if "/markets?" in url:
+                return 429, dict(hdr, **{"retry-after": "7"}), b'{"error":{"code":"too_many_requests"}}'
+            return status, hdr, body
+
+        cfg = config.Config(list_interval_s=2.0)          # list due every cycle unless backing off
+        col = Collector(conn, KalshiPublicClient(clock=clock, transport=limited), cfg=cfg, clock=clock,
+                        sleeper=clock.sleep, log=lambda *_: None, mode="sim")
+        col.open_tickers = {"KXBTC15M-26DEC011715-15"}
+        col.run(max_cycles=5)     # cycles at :00 :02 :04 :06 :08
+        rows = conn.execute("SELECT recv_us, path FROM raw_responses WHERE run_id=? ORDER BY recv_us",
+                            (col.run_id,)).fetchall()
+        lists = [r[0] for r in rows if r[1] == "/markets"]
+        books = [r[0] for r in rows if r[1].endswith("/orderbook")]
+        self.assertEqual(len(books), 5)                                  # every cycle, despite list 429s
+        self.assertEqual(len(lists), 2)                                  # :00 (429, wait 7 s), then :08
+        self.assertGreaterEqual(lists[1] - lists[0], 7_000_000)
+
     def test_status_line_runs(self):
         conn = load("rollover")
         col = Collector(conn, None, clock=lambda: us("2026-12-01T22:00:10Z"), mode="fixture")

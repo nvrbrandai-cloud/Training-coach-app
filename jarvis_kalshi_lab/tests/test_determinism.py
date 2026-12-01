@@ -10,7 +10,7 @@ from tests.helpers import FIX, load
 # Pinned so the same digests must come out on Windows, macOS and Linux.
 EXPECTED_DIGESTS = {
     "rollover": "776724a302b29af80b5771a853d29b3846df333995cc17b08b35199cc1cefbb2",
-    "stale_missing": "6cbfc6be5f4f43d86f00af845ab682f4fab9805d6c73cc064104677fc8a3daef",
+    "stale_missing": "55d83f7b103d101552aedb32a518edf1b9336b7a06b481ec542bb1a616de95c7",
     "late_settlement": "6e698987227bf178a65e83180d006222afe7e611667ce2b4ea2e4f92128d1760",
 }
 
