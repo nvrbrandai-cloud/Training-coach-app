@@ -147,6 +147,9 @@ def connect(path):
         conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA foreign_keys=ON")
     conn.executescript(SCHEMA)
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(quotes)")}
+    if "content_us" not in cols:
+        raise RuntimeError(f"{path} was created by an older pre-release schema; start a new DB file")
     conn.executescript(_triggers())
     conn.execute("INSERT OR IGNORE INTO meta(key, value) VALUES ('schema_version', ?)", (str(SCHEMA_VERSION),))
     conn.commit()
