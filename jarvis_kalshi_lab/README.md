@@ -14,9 +14,9 @@ and **not implemented**.
 
 | Endpoint | Used for |
 |---|---|
-| `GET /markets?series_ticker=KXBTC15M&status=open&min_close_ts=<now>` | contract ID, cutoff, target, top-of-book + sizes, status |
-| `GET /markets/{ticker}/orderbook?depth=10` | full bid ladder on both sides (YES ask = 1 − best NO bid) |
-| `GET /markets/{ticker}` | settlement, polled after cutoff until first observed |
+| `GET /markets?series_ticker=KXBTC15M&status=open&min_close_ts=<now>` | contract ID, cutoff, target, top-of-book + sizes, status. Polled every 10 s, and every cycle around a cutoff or while a target is unpublished (uncached list calls get rate-limited). |
+| `GET /markets/{ticker}/orderbook?depth=10` | **primary quote source**, every 2 s: full bid ladder on both sides (YES ask = 1 − best NO bid) |
+| `GET /markets/{ticker}` | settlement, polled every 5 s after cutoff until first observed |
 
 ## What gets recorded
 
@@ -98,7 +98,7 @@ the live poller uses.
 ## Layout
 
 ```
-jkl/config.py         thresholds (stale 10 s, gap 8 s, late settlement 120 s, poll 2 s)
+jkl/config.py         thresholds (stale 10 s, gap 8 s, late settlement 120 s, book 2 s, list 10 s)
 jkl/kalshi_client.py  GET-only allowlisted client (no auth headers exist)
 jkl/parse.py          JSON -> normalized rows (field names from live responses)
 jkl/db.py             schema + append-only / no-backfill triggers
@@ -106,7 +106,7 @@ jkl/collector.py      live poller and fixture ingestion (shared handler)
 jkl/replay.py         no-lookahead replay, gap recomputation, digest
 jkl/sim.py            deterministic synthetic exchange + fixture builder
 jkl/cli.py            python -m jkl ...
-tests/                46 tests (45 offline + 1 live, opt-in)
+tests/                47 tests (46 offline + 1 live, opt-in)
 docs/MILESTONE2_DESIGN.md
 ```
 
