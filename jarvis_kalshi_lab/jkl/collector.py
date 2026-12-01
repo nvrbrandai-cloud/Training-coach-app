@@ -34,8 +34,10 @@ class Collector:
         self.targets = {r["ticker"]: r["floor_strike"] for r in c.execute("SELECT ticker, floor_strike FROM targets")}
         self.settled = {r["ticker"]: dict(r) for r in c.execute("SELECT * FROM settlements")}
         self.flagged = {(r["kind"], r["ticker"]) for r in c.execute("SELECT DISTINCT kind, ticker FROM quality_events")}
-        row = c.execute("SELECT MAX(recv_us) FROM raw_responses WHERE path='/markets' AND http_status=200").fetchone()
-        self.last_list_ok_us = row[0]
+        row = c.execute("SELECT MAX(recv_us) FROM raw_responses WHERE http_status=200 AND "
+                        "(path='/markets' OR path LIKE '%/orderbook')").fetchone()
+        self.last_data_ok_us = row[0]
+        self.last_list_attempt_us = None
         self.open_tickers = set()
         self.last_settle_poll = {}
         self.last_skew_flag_us = None
@@ -54,10 +56,12 @@ class Collector:
             (self.run_id, at_us, kind, ticker, start_us, end_us, json.dumps(detail, sort_keys=True)))
 
     def _check_gap(self, now):
-        last = self.last_list_ok_us
+        """Called on every successful list/orderbook response; also catches downtime between runs."""
+        last = self.last_data_ok_us
         if last is not None and now - last > self.cfg.gap_after_s * S:
             self.qe("gap", now, start_us=last, end_us=now, seconds=round((now - last) / S, 3),
-                    note="no successful /markets poll in this interval; no quotes exist for it")
+                    note="no successful market-data response in this interval; no quotes exist for it")
+        self.last_data_ok_us = now
 
     def _check_skew(self, resp):
         if resp.from_cache:
@@ -108,8 +112,7 @@ class Collector:
 
     def _on_list(self, resp, body, raw_id):
         t = resp.recv_us
-        self._check_gap(t)  # also catches downtime between a previous run and this one
-        self.last_list_ok_us = t
+        self._check_gap(t)
         seen = set()
         for m in body.get("markets") or []:
             mk = parse_market(m)
@@ -182,6 +185,7 @@ class Collector:
                     exchange_settlement_ts=us_to_iso(mk["settlement_ts_us"]))
 
     def _on_orderbook(self, resp, body, raw_id):
+        self._check_gap(resp.recv_us)
         tk = _ticker_from_path(resp.path)
         if tk not in self.contracts:
             self.qe("orderbook_unknown_contract", resp.recv_us, ticker=tk)
@@ -216,13 +220,26 @@ class Collector:
                       if tk not in self.settled and c["close_time_us"] is not None and c["close_time_us"] <= now
                       and now - c["close_time_us"] <= self.cfg.settle_give_up_s * S)
 
+    def _need_list(self, now):
+        """Uncached list calls are rate-limited (seen live), so poll the list only as often as needed."""
+        if not self.open_tickers or self.last_list_attempt_us is None:
+            return True
+        for tk in self.open_tickers:
+            close = self.contracts[tk]["close_time_us"]
+            if close is None or now >= close or tk not in self.targets:
+                return True   # rollover in progress or target not yet published
+        return now - self.last_list_attempt_us >= self.cfg.list_interval_s * S
+
     def cycle(self):
-        if self.clock() < self.backoff_until_us:
+        cycle_start = self.clock()   # schedule from the cycle start so request latency doesn't drift cadence
+        if cycle_start < self.backoff_until_us:
             return
-        # /markets is CDN-cached (max-age=15). min_close_ts is a documented filter; a per-second value
-        # both excludes already-closed contracts and gives a fresh cache key so we read origin data.
-        self.handle(self.client.get("/markets", {"series_ticker": config.SERIES_TICKER, "status": "open",
-                                                 "limit": 10, "min_close_ts": self.clock() // S}))
+        if self._need_list(self.clock()):
+            self.last_list_attempt_us = self.clock()
+            # /markets is CDN-cached (max-age=15). min_close_ts is a documented filter; a per-second value
+            # both excludes already-closed contracts and gives a fresh cache key so we read origin data.
+            self.handle(self.client.get("/markets", {"series_ticker": config.SERIES_TICKER, "status": "open",
+                                                     "limit": 10, "min_close_ts": self.clock() // S}))
         for tk in sorted(self.open_tickers):
             if self.clock() < self.backoff_until_us:
                 return
@@ -230,12 +247,11 @@ class Collector:
             if close is not None and self.clock() >= close:
                 continue  # past cutoff: no tradeable quote can exist
             self.handle(self.client.get(f"/markets/{tk}/orderbook", {"depth": self.cfg.orderbook_depth}))
-        now = self.clock()
-        for tk in self.pending_settlements(now):
-            if now - self.last_settle_poll.get(tk, 0) >= self.cfg.settle_poll_s * S:
+        for tk in self.pending_settlements(self.clock()):
+            if cycle_start - self.last_settle_poll.get(tk, 0) >= self.cfg.settle_poll_s * S:
                 if self.clock() < self.backoff_until_us:
                     return
-                self.last_settle_poll[tk] = now
+                self.last_settle_poll[tk] = cycle_start
                 self.handle(self.client.get(f"/markets/{tk}"))
 
     def run(self, duration_s=None, max_cycles=None, status_every_s=30.0):

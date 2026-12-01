@@ -19,16 +19,16 @@ class StaleMissingTests(unittest.TestCase):
 
     def test_no_quotes_invented_during_outage(self):
         n = self.conn.execute("SELECT COUNT(*) FROM quotes WHERE recv_us > ? AND recv_us < ?",
-                              (us("2026-12-01T22:20:18.080Z"), us("2026-12-01T22:20:50.040Z"))).fetchone()[0]
+                              (us("2026-12-01T22:20:18.040Z"), us("2026-12-01T22:20:50.040Z"))).fetchone()[0]
         self.assertEqual(n, 0)
 
     def test_quote_goes_stale_and_is_not_refreshed(self):
         v = at(self.conn, "2026-12-01T22:20:28Z")
-        self.assertEqual(v.flags, ())                       # 9.92 s old: not yet stale (limit 10 s)
+        self.assertEqual(v.flags, ())                       # 9.96 s old: not yet stale (limit 10 s)
         v = at(self.conn, "2026-12-01T22:20:40Z")
         self.assertEqual(v.flags, ("QUOTE_STALE",))
-        self.assertEqual(v.quote.recv_us, us("2026-12-01T22:20:18.080Z"))  # still the last real quote
-        self.assertAlmostEqual(v.quote_age_s, 21.92)
+        self.assertEqual(v.quote.recv_us, us("2026-12-01T22:20:18.040Z"))  # still the last real quote
+        self.assertAlmostEqual(v.quote_age_s, 21.96)
         v = at(self.conn, "2026-12-01T22:20:50.080Z")
         self.assertEqual(v.flags, ())
 
@@ -37,9 +37,10 @@ class StaleMissingTests(unittest.TestCase):
         self.assertEqual(len(g), 1)
         self.assertEqual((g[0]["start_us"], g[0]["end_us"]),
                          (us("2026-12-01T22:20:18.040Z"), us("2026-12-01T22:20:50.040Z")))
-        self.assertEqual(compute_gaps(self.conn), [{"ticker": C, "start": "2026-12-01T22:20:18.080000Z",
-                                                    "end": "2026-12-01T22:20:50.080000Z", "seconds": 32.0}])
-        self.assertEqual(len(self.kinds("poll_error")), 30)   # 15 cycles x (list + book)
+        self.assertEqual(compute_gaps(self.conn), [{"ticker": C, "start": "2026-12-01T22:20:18.040000Z",
+                                                    "end": "2026-12-01T22:20:50.080000Z", "seconds": 32.04}])
+        # 15 failed cycles: 15 orderbook attempts + 3 list attempts (list cadence 10 s)
+        self.assertEqual(len(self.kinds("poll_error")), 18)
 
     def test_http_500_produces_no_quote(self):
         e = self.kinds("http_error")
@@ -48,7 +49,7 @@ class StaleMissingTests(unittest.TestCase):
         raw = self.conn.execute("SELECT raw_id FROM raw_responses WHERE http_status=500").fetchone()[0]
         self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM quotes WHERE raw_id=?", (raw,)).fetchone()[0], 0)
         v = at(self.conn, "2026-12-01T22:21:11Z")
-        self.assertEqual(v.quote.recv_us, us("2026-12-01T22:21:08.080Z"))
+        self.assertEqual(v.quote.recv_us, us("2026-12-01T22:21:08.040Z"))
 
     def test_one_sided_book_is_flagged_not_filled(self):
         v = at(self.conn, "2026-12-01T22:21:31Z")

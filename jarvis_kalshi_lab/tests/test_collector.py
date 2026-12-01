@@ -76,9 +76,13 @@ class CollectorRestartTests(unittest.TestCase):
         col.open_tickers = {"KXBTC15M-26DEC011715-15"}   # pretend a stale list still showed it
         clock.t = us("2026-12-01T22:15:01Z")
         n0 = conn.execute("SELECT COUNT(*) FROM raw_responses WHERE path LIKE '%/orderbook'").fetchone()[0]
+        lists0 = conn.execute("SELECT COUNT(*) FROM raw_responses WHERE path='/markets'").fetchone()[0]
         col.cycle()
         n1 = conn.execute("SELECT COUNT(*) FROM raw_responses WHERE path LIKE '%/orderbook'").fetchone()[0]
         self.assertEqual(n0, n1)
+        # only 2 s since the last list poll (< list_interval_s), but a cutoff passed: list is re-polled now
+        lists1 = conn.execute("SELECT COUNT(*) FROM raw_responses WHERE path='/markets'").fetchone()[0]
+        self.assertEqual(lists1, lists0 + 1)
 
     def test_status_line_runs(self):
         conn = load("rollover")

@@ -9,7 +9,8 @@ USER_AGENT = "jarvis-kalshi-lab/0.1 (research; public GET only)"
 
 @dataclass(frozen=True)
 class Config:
-    poll_interval_s: float = 2.0        # one /markets list + one orderbook per open contract per cycle
+    poll_interval_s: float = 2.0        # orderbook for each open contract every cycle (the quote source)
+    list_interval_s: float = 10.0       # /markets list cadence; every cycle near a cutoff or while target unknown
     orderbook_depth: int = 10
     http_timeout_s: float = 10.0
     stale_after_s: float = 10.0         # a quote older than this at decision time is STALE
