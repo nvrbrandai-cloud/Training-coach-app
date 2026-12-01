@@ -8,8 +8,11 @@ At replay time t, a fact is visible only if WE RECEIVED it at or before t:
     staleness is measured from quotes.content_us (Date/Age headers), which is <= recv_us
   * settlement  -> settlements.first_observed_us <= t   (Kalshi's settlement_ts is ignored for visibility)
 
+  * spot proxy  -> spot_proxy.recv_us        <= t   (age measured from the proxy's own source time)
+
 Each step reports quality flags instead of silently patching data:
-  NO_CONTRACT, TARGET_UNKNOWN, QUOTE_MISSING, QUOTE_STALE, YES_BID_MISSING, YES_ASK_MISSING
+  flags:       NO_CONTRACT, TARGET_UNKNOWN, QUOTE_MISSING, QUOTE_STALE, YES_BID_MISSING, YES_ASK_MISSING
+  proxy_flags: PROXY_MISSING, PROXY_STALE   (kept separate: the proxy is not Kalshi data)
 """
 import bisect
 import hashlib
@@ -45,6 +48,9 @@ class View:
     quote_age_s: object
     flags: tuple
     new_settlements: tuple    # settlements that became visible in (previous step, t]
+    proxy_price: object = None
+    proxy_source_age_s: object = None
+    proxy_flags: tuple = ()
 
     def as_dict(self):
         q = self.quote
@@ -55,6 +61,8 @@ class View:
             "yes_ask": q.yes_ask if q else None, "yes_ask_size": q.yes_ask_size if q else None,
             "quote_recv": us_to_iso(q.recv_us) if q else None, "quote_age_s": self.quote_age_s,
             "flags": list(self.flags),
+            "proxy_price": self.proxy_price, "proxy_source_age_s": self.proxy_source_age_s,
+            "proxy_flags": list(self.proxy_flags),
             "new_settlements": [dict(s) for s in self.new_settlements],
         }
 
@@ -77,6 +85,10 @@ class ReplayData:
                 "SELECT ticker, result, settlement_value, expiration_value, settlement_ts_us, first_observed_us "
                 "FROM settlements")),
             key=lambda s: (s["first_observed_us"], s["ticker"]))
+        self.proxy = [(r[0], r[1], r[2]) for r in conn.execute(
+            "SELECT recv_us, source_ts_us, price FROM spot_proxy WHERE source=? ORDER BY recv_us, sp_id",
+            (config.PROXY_SOURCE,))]
+        self.proxy_times = [p[0] for p in self.proxy]
         row = conn.execute("SELECT MIN(recv_us), MAX(recv_us) FROM raw_responses").fetchone()
         self.data_start_us, self.data_end_us = row[0], row[1]
 
@@ -96,6 +108,10 @@ class ReplayData:
     def target_at(self, ticker, t):
         tg = self.targets.get(ticker)
         return tg[1] if tg and tg[0] <= t else None
+
+    def proxy_at(self, t):
+        i = bisect.bisect_right(self.proxy_times, t) - 1
+        return self.proxy[i] if i >= 0 else None
 
     def settlements_between(self, t0_exclusive, t1):
         return tuple(_settle_public(s) for s in self.settlements if t0_exclusive < s["first_observed_us"] <= t1)
@@ -133,7 +149,14 @@ def view_at(data, t, prev_t, cfg=config.DEFAULT):
                 flags.append("YES_BID_MISSING")
             if q.yes_ask is None:
                 flags.append("YES_ASK_MISSING")
-    return View(t, ticker, close, left, target, q, age, tuple(flags), data.settlements_between(prev_t, t))
+    p = data.proxy_at(t)
+    if p is None:
+        pprice, page, pflags = None, None, ("PROXY_MISSING",)
+    else:
+        pprice, page = p[2], round((t - p[1]) / S, 6)
+        pflags = ("PROXY_STALE",) if page > cfg.proxy_stale_s else ()
+    return View(t, ticker, close, left, target, q, age, tuple(flags), data.settlements_between(prev_t, t),
+                pprice, page, pflags)
 
 
 def replay(conn, start_us=None, end_us=None, step_s=1.0, source="orderbook", cfg=config.DEFAULT, on_step=None):
@@ -176,7 +199,7 @@ def summarize(conn, steps, source="orderbook", cfg=config.DEFAULT):
     rows = [v.as_dict() for v in steps]
     flag_counts = {}
     for r in rows:
-        for f in r["flags"]:
+        for f in r["flags"] + r["proxy_flags"]:
             flag_counts[f] = flag_counts.get(f, 0) + 1
     settle = []
     for r in conn.execute("SELECT s.*, c.close_time_us FROM settlements s JOIN contracts c USING(ticker) "

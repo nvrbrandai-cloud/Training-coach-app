@@ -8,7 +8,7 @@ import json
 import sqlite3
 import zlib
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 SCHEMA = r"""
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -27,6 +27,7 @@ CREATE TABLE IF NOT EXISTS runs (
 CREATE TABLE IF NOT EXISTS raw_responses (
   raw_id       INTEGER PRIMARY KEY,
   run_id       INTEGER NOT NULL REFERENCES runs(run_id),
+  host         TEXT NOT NULL CHECK (host IN ('api.elections.kalshi.com', 'api.exchange.coinbase.com')),
   method       TEXT NOT NULL CHECK (method = 'GET'),
   path         TEXT NOT NULL,
   params_json  TEXT NOT NULL,
@@ -111,19 +112,39 @@ CREATE TABLE IF NOT EXISTS quality_events (
 );
 CREATE INDEX IF NOT EXISTS qe_kind ON quality_events(kind, ticker);
 
--- Reserved for milestone 2. Anything here is a PROXY and can never be marked official.
+-- BTC spot PROXY (Coinbase Exchange BTC-USD ticker). Never official, never a settlement source.
+-- Only observations that passed the freshness checks are stored; rejections go to quality_events.
 CREATE TABLE IF NOT EXISTS spot_proxy (
-  sp_id        INTEGER PRIMARY KEY,
-  source       TEXT NOT NULL CHECK (length(source) > 0),
-  is_official  INTEGER NOT NULL DEFAULT 0 CHECK (is_official = 0),
-  label        TEXT NOT NULL DEFAULT 'SPOT PROXY - not the settlement index (CF Benchmarks BRTI)',
-  price        REAL NOT NULL,
-  source_ts_us INTEGER,
-  recv_us      INTEGER NOT NULL
+  sp_id         INTEGER PRIMARY KEY,
+  source        TEXT NOT NULL CHECK (length(source) > 0),
+  is_official   INTEGER NOT NULL DEFAULT 0 CHECK (is_official = 0),
+  label         TEXT NOT NULL DEFAULT 'SPOT PROXY - not the settlement index (CF Benchmarks BRTI); never used to settle',
+  price         REAL NOT NULL CHECK (price > 0),   -- last trade price
+  bid           REAL,
+  ask           REAL,
+  trade_id      INTEGER,
+  source_ts_us  INTEGER NOT NULL,                  -- source time: Coinbase 'time' of the last trade
+  recv_us       INTEGER NOT NULL,                  -- our UTC receipt time
+  source_age_ms REAL NOT NULL,                     -- recv_us - source_ts_us at receipt
+  raw_id        INTEGER NOT NULL REFERENCES raw_responses(raw_id)
+);
+CREATE INDEX IF NOT EXISTS spot_proxy_by_time ON spot_proxy(source, recv_us);
+
+-- Fee regime as published by Kalshi's public API, recorded so P&L can prove which fees applied.
+CREATE TABLE IF NOT EXISTS fee_observations (
+  fo_id          INTEGER PRIMARY KEY,
+  recv_us        INTEGER NOT NULL,
+  raw_id         INTEGER NOT NULL REFERENCES raw_responses(raw_id),
+  scope          TEXT NOT NULL CHECK (scope IN ('series', 'series_fee_changes', 'event_fee_changes')),
+  key            TEXT NOT NULL,          -- series or event ticker
+  fee_type       TEXT,                   -- series scope only
+  fee_multiplier REAL,                   -- series scope only
+  changes_json   TEXT                    -- *_fee_changes scopes: the array as returned
 );
 """
 
-_APPEND_ONLY = ["raw_responses", "contracts", "targets", "quotes", "settlements", "quality_events", "spot_proxy"]
+_APPEND_ONLY = ["raw_responses", "contracts", "targets", "quotes", "settlements", "quality_events", "spot_proxy",
+                "fee_observations"]
 
 
 def _triggers():
@@ -137,6 +158,11 @@ def _triggers():
         "CREATE TRIGGER IF NOT EXISTS quotes_no_backfill BEFORE INSERT ON quotes "
         "WHEN NEW.recv_us < (SELECT MAX(recv_us) FROM quotes WHERE ticker = NEW.ticker AND source = NEW.source) "
         "BEGIN SELECT RAISE(ABORT, 'refused: quote older than latest stored quote (no backfill)'); END;")
+    out.append(
+        "CREATE TRIGGER IF NOT EXISTS spot_proxy_no_backfill BEFORE INSERT ON spot_proxy "
+        "WHEN NEW.recv_us < (SELECT MAX(recv_us) FROM spot_proxy WHERE source = NEW.source) "
+        "OR NEW.source_ts_us < (SELECT MAX(source_ts_us) FROM spot_proxy WHERE source = NEW.source) "
+        "BEGIN SELECT RAISE(ABORT, 'refused: proxy observation older than latest stored (no backfill)'); END;")
     return "\n".join(out)
 
 
@@ -148,7 +174,9 @@ def connect(path):
     conn.execute("PRAGMA foreign_keys=ON")
     conn.executescript(SCHEMA)
     cols = {r[1] for r in conn.execute("PRAGMA table_info(quotes)")}
-    if "content_us" not in cols:
+    cols |= {"raw." + r[1] for r in conn.execute("PRAGMA table_info(raw_responses)")}
+    cols |= {"sp." + r[1] for r in conn.execute("PRAGMA table_info(spot_proxy)")}
+    if not {"content_us", "raw.host", "sp.source_age_ms"} <= cols:
         raise RuntimeError(f"{path} was created by an older pre-release schema; start a new DB file")
     conn.executescript(_triggers())
     conn.execute("INSERT OR IGNORE INTO meta(key, value) VALUES ('schema_version', ?)", (str(SCHEMA_VERSION),))
@@ -172,10 +200,10 @@ def end_run(conn, run_id, ended_us):
 def insert_raw(conn, run_id, resp):
     body = resp.body_text.encode("utf-8") if resp.body_text is not None else None
     cur = conn.execute(
-        "INSERT INTO raw_responses(run_id, method, path, params_json, sent_us, recv_us, http_status, "
+        "INSERT INTO raw_responses(run_id, host, method, path, params_json, sent_us, recv_us, http_status, "
         "http_date_us, latency_ms, headers_json, body_zlib, body_sha256, error) "
-        "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
-        (run_id, "GET", resp.path, json.dumps(resp.params, sort_keys=True), resp.sent_us, resp.recv_us,
+        "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        (run_id, resp.host, "GET", resp.path, json.dumps(resp.params, sort_keys=True), resp.sent_us, resp.recv_us,
          resp.status, resp.http_date_us, resp.latency_ms, json.dumps(resp.headers, sort_keys=True),
          zlib.compress(body, 6) if body is not None else None,
          hashlib.sha256(body).hexdigest() if body is not None else None, resp.error))

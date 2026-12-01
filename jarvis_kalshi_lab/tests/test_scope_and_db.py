@@ -76,10 +76,24 @@ class AppendOnlyTests(unittest.TestCase):
     def test_spot_proxy_cannot_be_official(self):
         c = connect(":memory:")
         self.addCleanup(c.close)
-        c.execute("INSERT INTO spot_proxy(source, price, recv_us) VALUES ('coinbase_btc_usd', 60000, 1)")
+        c.execute("INSERT INTO runs(mode, started_us, code_version, config_json) VALUES ('sim', 1, 'x', '{}')")
+        c.execute("INSERT INTO raw_responses(run_id, host, method, path, params_json, sent_us, recv_us, latency_ms, "
+                  "headers_json) VALUES (1, 'api.exchange.coinbase.com', 'GET', '/products/BTC-USD/ticker', '{}', 1, 2, 1, '{}')")
+        ins = ("INSERT INTO spot_proxy(source, is_official, price, source_ts_us, recv_us, source_age_ms, raw_id) "
+               "VALUES ('coinbase_exchange:BTC-USD:ticker', ?, ?, ?, ?, 0, 1)")
+        c.execute(ins, (0, 60000, 10, 20))
         self.assertIn("PROXY", c.execute("SELECT label FROM spot_proxy").fetchone()[0])
+        for bad in [(1, 60000, 30, 40),       # marked official
+                    (0, 0, 30, 40),           # non-positive price
+                    (0, 60000, 30, 19),       # received before the latest stored one (backfill)
+                    (0, 60000, 9, 40)]:       # source time older than the latest stored one
+            with self.assertRaises(sqlite3.IntegrityError, msg=bad):
+                c.execute(ins, bad)
         with self.assertRaises(sqlite3.IntegrityError):
-            c.execute("INSERT INTO spot_proxy(source, is_official, price, recv_us) VALUES ('x', 1, 60000, 1)")
+            c.execute("UPDATE spot_proxy SET price = 1")
+        with self.assertRaises(sqlite3.IntegrityError):   # only the two allowed hosts can appear in raw evidence
+            c.execute("INSERT INTO raw_responses(run_id, host, method, path, params_json, sent_us, recv_us, "
+                      "latency_ms, headers_json) VALUES (1, 'example.com', 'GET', '/', '{}', 1, 2, 1, '{}')")
 
     def test_only_kxbtc15m_contracts(self):
         with self.assertRaises(sqlite3.IntegrityError):

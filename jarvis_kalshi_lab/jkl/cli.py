@@ -21,11 +21,13 @@ def cmd_init_db(args):
 
 def cmd_collect(args):
     from .collector import Collector
-    from .kalshi_client import KalshiPublicClient
-    cfg = config.Config(poll_interval_s=args.interval)
+    from .kalshi_client import CoinbaseTickerClient, KalshiPublicClient
+    cfg = config.Config(poll_interval_s=args.interval, proxy_enabled=not args.no_proxy)
     conn = _db(args)
+    proxy = None if args.no_proxy else CoinbaseTickerClient(timeout_s=cfg.http_timeout_s)
     col = Collector(conn, KalshiPublicClient(timeout_s=cfg.http_timeout_s), cfg=cfg, mode="live",
-                    note="live public GET collector")
+                    note="live public GET collector" + ("" if args.no_proxy else " + Coinbase BTC-USD spot proxy"),
+                    proxy_client=proxy)
     dur = args.minutes * 60 if args.minutes else None
     print(f"collecting KXBTC15M into {args.db} (run {col.run_id}); Ctrl+C to stop")
     n = col.run(duration_s=dur, max_cycles=args.cycles, status_every_s=args.status_every)
@@ -76,6 +78,19 @@ def cmd_quality(args):
     print(f"({len(rows)} events)")
 
 
+def cmd_proxy_check(args):
+    from .proxycheck import proxy_check
+    r = proxy_check(_db(args))
+    if not args.rounds:
+        r.pop("rounds")
+    print(json.dumps(r, indent=2))
+
+
+def cmd_run_report(args):
+    from .report import run_report
+    print(json.dumps(run_report(_db(args), args.run_id), indent=2))
+
+
 def cmd_make_fixtures(args):
     from .sim import write_fixtures
     os.makedirs(args.out, exist_ok=True)
@@ -100,6 +115,7 @@ def main(argv=None):
     sp.add_argument("--cycles", type=int, default=None, help="stop after N poll cycles")
     sp.add_argument("--interval", type=float, default=config.DEFAULT.poll_interval_s)
     sp.add_argument("--status-every", type=float, default=30.0)
+    sp.add_argument("--no-proxy", action="store_true", help="do not poll the Coinbase BTC-USD spot proxy")
     sp = add("ingest-fixture", cmd_ingest)
     sp.add_argument("--fixture", required=True)
     sp = add("replay", cmd_replay)
@@ -111,6 +127,10 @@ def main(argv=None):
     sp = add("quality", cmd_quality)
     sp.add_argument("--kind")
     sp.add_argument("--limit", type=int, default=50)
+    sp = add("proxy-check", cmd_proxy_check)
+    sp.add_argument("--rounds", action="store_true", help="include every round, not just the summary")
+    sp = add("run-report", cmd_run_report)
+    sp.add_argument("--run-id", type=int, default=None, help="default: the latest live run")
     sp = add("make-fixtures", cmd_make_fixtures, db=False)
     sp.add_argument("--out", default=os.path.join("tests", "fixtures"))
     args = p.parse_args(argv)

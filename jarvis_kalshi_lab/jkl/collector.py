@@ -6,6 +6,7 @@ Rules it follows:
   * receipt time (resp.recv_us) is the only timestamp used for visibility
   * a failed poll produces an error/gap event and NO quote row - nothing is carried forward
   * settlement is written once, at first observation; a later disagreement is logged, not applied
+  * the Coinbase ticker is a labeled SPOT PROXY: stored only if fresh, never used for settlement
 """
 import json
 import time
@@ -22,8 +23,9 @@ S = 1_000_000
 
 class Collector:
     def __init__(self, conn, client=None, cfg=config.DEFAULT, mode="live", clock=now_us,
-                 sleeper=time.sleep, log=print, note=None):
+                 sleeper=time.sleep, log=print, note=None, proxy_client=None):
         self.conn, self.client, self.cfg, self.clock, self.sleeper, self.log = conn, client, cfg, clock, sleeper, log
+        self.proxy_client = proxy_client
         self.run_id = start_run(conn, mode, clock(), __version__, asdict(cfg), note)
         self._load_state()
 
@@ -43,6 +45,16 @@ class Collector:
         self.last_skew_flag_us = None
         self.last_cache_flag_us = None
         self.backoff_until_us = {}   # endpoint kind -> time; list and orderbook are rate-limited separately
+        row = c.execute("SELECT MAX(recv_us), MAX(source_ts_us) FROM spot_proxy WHERE source=?",
+                        (config.PROXY_SOURCE,)).fetchone()
+        self.last_proxy_ok_us, self.last_proxy_src_us = row[0], row[1]
+        self.event_fee_checked = {r[0] for r in c.execute(
+            "SELECT DISTINCT key FROM fee_observations WHERE scope='event_fee_changes'")}
+        self.pending_event_fee = set()
+        self.last_fee_refresh_us = None
+        r = c.execute("SELECT fee_type, fee_multiplier FROM fee_observations WHERE scope='series' "
+                      "ORDER BY recv_us DESC LIMIT 1").fetchone()
+        self.fee_regime = (r[0], r[1]) if r else None
 
     # ------------------------------------------------------------------ helpers
     def qe(self, kind, at_us, ticker=None, start_us=None, end_us=None, once=False, **detail):
@@ -85,21 +97,35 @@ class Collector:
     def handle(self, resp: Response):
         raw_id = insert_raw(self.conn, self.run_id, resp)
         t = resp.recv_us
+        kind = endpoint_kind(resp.path, resp.host)
         if resp.status == 429:
             ra = resp.headers.get("retry-after")
             wait = float(ra) if ra and ra.replace(".", "", 1).isdigit() else self.cfg.rate_limit_backoff_s
-            self.backoff_until_us[_kind(resp.path)] = t + int(wait * S)
-            self.qe("rate_limited", t, path=resp.path, wait_s=wait)
+            self.backoff_until_us[kind] = t + int(wait * S)
+            self.qe("rate_limited", t, path=resp.path, endpoint=kind, wait_s=wait)
         elif not resp.ok:
-            self.qe("http_error" if resp.status else "poll_error", t,
-                    ticker=_ticker_from_path(resp.path), path=resp.path, status=resp.status, error=resp.error)
+            self.qe("http_error" if resp.status else "poll_error", t, ticker=_ticker_from_path(resp.path),
+                    path=resp.path, endpoint=kind, status=resp.status, error=resp.error)
         else:
             body = resp.json()
             if body is None:
-                self.qe("bad_json", t, path=resp.path)
+                self.qe("bad_json", t, path=resp.path, endpoint=kind)
+            elif kind == "proxy":
+                self._check_skew(resp)
+                self._on_proxy(resp, body, raw_id)
             else:
                 self._check_skew(resp)
-                if resp.path == "/markets":
+                if resp.path == "/series/KXBTC15M":
+                    self._on_series(resp, body, raw_id)
+                elif resp.path == "/series/fee_changes":
+                    self._on_fee_changes(resp, body, raw_id, "series_fee_changes", config.SERIES_TICKER,
+                                         body.get("series_fee_change_arr"))
+                elif resp.path == "/events/fee_changes":
+                    ev = resp.params.get("event_ticker")
+                    self._on_fee_changes(resp, body, raw_id, "event_fee_changes", ev, body.get("event_fee_changes"))
+                    self.event_fee_checked.add(ev)
+                    self.pending_event_fee.discard(ev)
+                elif resp.path == "/markets":
                     self._on_list(resp, body, raw_id)
                 elif resp.path.endswith("/orderbook"):
                     self._on_orderbook(resp, body, raw_id)
@@ -109,6 +135,58 @@ class Collector:
                         self._observe_market(parse_market(m), resp, raw_id, as_quote=False)
         self._tick(t)
         self.conn.commit()
+
+    # ------------------------------------------------------------------ spot proxy
+    def _reject_proxy(self, t, reason, **detail):
+        self.qe("proxy_rejected", t, reason=reason, **detail)
+
+    def _on_proxy(self, resp, body, raw_id):
+        t, cfg = resp.recv_us, self.cfg
+        try:
+            price = float(body["price"])
+            src = iso_to_us(body["time"])
+            bid = float(body["bid"]) if body.get("bid") not in (None, "") else None
+            ask = float(body["ask"]) if body.get("ask") not in (None, "") else None
+            trade_id = int(body["trade_id"]) if body.get("trade_id") is not None else None
+        except (KeyError, TypeError, ValueError) as e:
+            return self._reject_proxy(t, "bad_payload", error=f"{type(e).__name__}: {e}")
+        if not price > 0 or src is None:
+            return self._reject_proxy(t, "bad_payload", price=price)
+        age = t - src
+        if age < -cfg.proxy_future_tolerance_s * S:
+            return self._reject_proxy(t, "source_time_in_future", source_time=us_to_iso(src), age_s=age / S)
+        if age > cfg.proxy_stale_s * S:
+            return self._reject_proxy(t, "stale", source_time=us_to_iso(src), age_s=round(age / S, 3))
+        if self.last_proxy_src_us is not None and src < self.last_proxy_src_us:
+            return self._reject_proxy(t, "out_of_order", source_time=us_to_iso(src),
+                                      latest_source_time=us_to_iso(self.last_proxy_src_us))
+        if self.last_proxy_ok_us is not None and t - self.last_proxy_ok_us > cfg.proxy_gap_after_s * S:
+            self.qe("proxy_gap", t, start_us=self.last_proxy_ok_us, end_us=t,
+                    seconds=round((t - self.last_proxy_ok_us) / S, 3))
+        self.conn.execute(
+            "INSERT INTO spot_proxy(source, price, bid, ask, trade_id, source_ts_us, recv_us, source_age_ms, raw_id) "
+            "VALUES (?,?,?,?,?,?,?,?,?)",
+            (config.PROXY_SOURCE, price, bid, ask, trade_id, src, t, age / 1000.0, raw_id))
+        self.last_proxy_ok_us, self.last_proxy_src_us = t, src
+
+    # ------------------------------------------------------------------ fee regime
+    def _on_series(self, resp, body, raw_id):
+        s = body.get("series") or {}
+        regime = (s.get("fee_type"), s.get("fee_multiplier"))
+        self.conn.execute("INSERT INTO fee_observations(recv_us, raw_id, scope, key, fee_type, fee_multiplier) "
+                          "VALUES (?,?,?,?,?,?)", (resp.recv_us, raw_id, "series", config.SERIES_TICKER, *regime))
+        if self.fee_regime is not None and regime != self.fee_regime:
+            self.qe("fee_regime_changed", resp.recv_us, before=list(self.fee_regime), now=list(regime))
+        if regime != ("quadratic", 1) and regime != ("quadratic", 1.0):
+            self.qe("fee_regime_unexpected", resp.recv_us, once=True, fee_type=regime[0], fee_multiplier=regime[1])
+        self.fee_regime = regime
+
+    def _on_fee_changes(self, resp, body, raw_id, scope, key, arr):
+        self.conn.execute("INSERT INTO fee_observations(recv_us, raw_id, scope, key, changes_json) VALUES (?,?,?,?,?)",
+                          (resp.recv_us, raw_id, scope, key, json.dumps(arr, sort_keys=True)))
+        if arr:
+            self.qe("fee_change_listed", resp.recv_us, ticker=key if scope == "event_fee_changes" else None,
+                    scope=scope, changes=arr)
 
     def _on_list(self, resp, body, raw_id):
         t = resp.recv_us
@@ -143,6 +221,9 @@ class Collector:
             self.conn.execute(f"INSERT INTO contracts({','.join(row)}) VALUES ({','.join('?' * len(row))})",
                               tuple(row.values()))
             self.contracts[tk] = row
+            ev = mk["event_ticker"]
+            if ev and ev not in self.event_fee_checked:
+                self.pending_event_fee.add(ev)
         else:
             known = self.contracts[tk]
             for k in ("open_time_us", "close_time_us"):
@@ -254,6 +335,19 @@ class Collector:
                     break
                 self.last_settle_poll[tk] = cycle_start
                 self.handle(self.client.get(f"/markets/{tk}"))
+        if not self._backing_off("fees"):
+            if self.last_fee_refresh_us is None or cycle_start - self.last_fee_refresh_us >= self.cfg.fee_refresh_s * S:
+                self.last_fee_refresh_us = cycle_start
+                self.handle(self.client.get("/series/KXBTC15M"))
+                self.handle(self.client.get("/series/fee_changes", {"series_ticker": config.SERIES_TICKER,
+                                                                     "show_historical": "true"}))
+            for ev in sorted(self.pending_event_fee):
+                if self._backing_off("fees"):
+                    break
+                self.handle(self.client.get("/events/fee_changes", {"event_ticker": ev}))
+        # Spot PROXY last: it never gates Kalshi polling, and lands ~0.1-0.2 s after the orderbook read.
+        if self.proxy_client is not None and self.cfg.proxy_enabled and not self._backing_off("proxy"):
+            self.handle(self.proxy_client.ticker())
 
     def run(self, duration_s=None, max_cycles=None, status_every_s=30.0):
         start = self.clock()
@@ -293,15 +387,25 @@ class Collector:
             parts.append(f"{tk} target={self.targets.get(tk)} left={left:.0f}s yes bid {bid} / ask {ask}")
         if not self.open_tickers:
             parts.append("no open contract")
+        p = c.execute("SELECT price, source_ts_us FROM spot_proxy ORDER BY recv_us DESC LIMIT 1").fetchone()
+        if p is not None:
+            parts.append(f"PROXY coinbase {p[0]:.2f} (src age {(self.clock() - p[1]) / S:.1f}s)")
         nq = c.execute("SELECT COUNT(*) FROM quality_events WHERE run_id=?", (self.run_id,)).fetchone()[0]
         parts.append(f"pending_settle={len(self.pending_settlements(self.clock()))} quality_events={nq}")
         return " | ".join(parts)
 
 
-def _kind(path):
+def endpoint_kind(path, host=config.KALSHI_HOST):
+    """Rate-limit / reporting bucket for a request."""
+    if host == config.COINBASE_HOST:
+        return "proxy"
     if path == "/markets":
         return "list"
-    return "book" if path.endswith("/orderbook") else "market"
+    if path.endswith("/orderbook"):
+        return "book"
+    if path.startswith("/markets/"):
+        return "market"
+    return "fees"
 
 
 def _ticker_from_path(path):
@@ -311,7 +415,7 @@ def _ticker_from_path(path):
 
 # ---------------------------------------------------------------------- capture files
 def response_to_record(resp):
-    return {"path": resp.path, "params": resp.params, "status": resp.status, "sent_utc": us_to_iso(resp.sent_us),
+    return {"host": resp.host, "path": resp.path, "params": resp.params, "status": resp.status, "sent_utc": us_to_iso(resp.sent_us),
             "recv_utc": us_to_iso(resp.recv_us), "headers": resp.headers, "body": resp.body_text,
             "error": resp.error}
 
@@ -321,7 +425,8 @@ def record_to_response(rec):
     return Response(path=rec["path"], params=rec.get("params") or {}, status=rec.get("status"),
                     body_text=rec.get("body"), sent_us=iso_to_us(rec["sent_utc"]), recv_us=iso_to_us(rec["recv_utc"]),
                     http_date_us=http_date_to_us((rec.get("headers") or {}).get("date")),
-                    headers=rec.get("headers") or {}, error=rec.get("error"))
+                    headers=rec.get("headers") or {}, error=rec.get("error"),
+                    host=rec.get("host", config.KALSHI_HOST))
 
 
 def read_capture(path):
@@ -330,16 +435,24 @@ def read_capture(path):
 
 
 def ingest_capture(conn, records, cfg=config.DEFAULT, note=None):
-    """Feed recorded responses through the same handler the live poller uses."""
+    """Feed recorded responses through the same handler the live poller uses. A change in the optional
+    "session" field starts a new collector run, mirroring a real stop/start."""
     first = iso_to_us(records[0]["recv_utc"]) if records else 0
-    col = Collector(conn, client=None, cfg=cfg, mode="fixture", clock=lambda: first, note=note)
-    prev = None
+    col, prev, session = None, None, object()
     for rec in records:
         resp = record_to_response(rec)
         if prev is not None and resp.recv_us < prev:
             raise ValueError("capture records must be in receipt-time order")
+        if col is None or rec.get("session") != session:
+            if col is not None:
+                end_run(conn, col.run_id, prev)
+            session = rec.get("session")
+            col = Collector(conn, client=None, cfg=cfg, mode="fixture", clock=(lambda v: (lambda: v))(resp.sent_us),
+                            note=note)
         prev = resp.recv_us
         col.clock = (lambda v: (lambda: v))(resp.recv_us)
         col.handle(resp)
+    if col is None:
+        col = Collector(conn, client=None, cfg=cfg, mode="fixture", clock=lambda: first, note=note)
     end_run(conn, col.run_id, prev if prev is not None else first)
     return col

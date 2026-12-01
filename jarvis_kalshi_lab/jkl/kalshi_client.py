@@ -1,9 +1,9 @@
-"""Read-only client for Kalshi's public market-data endpoints.
+"""Read-only clients: Kalshi public market data, and the Coinbase Exchange BTC-USD ticker (spot PROXY only).
 
 Hard guarantees (enforced in code, covered by tests):
   * Only HTTP GET. There is no method parameter and no code path that sends a body.
   * No authentication headers are ever attached. There is nowhere to put a key.
-  * Only an allowlist of paths, and only for the KXBTC15M series.
+  * Per-host allowlists: Kalshi paths only for the KXBTC15M series; Coinbase only /products/BTC-USD/ticker.
 """
 import json
 import re
@@ -21,23 +21,35 @@ _ALLOWED = [
     (re.compile(rf"^/markets/{_T}$"), set()),
     (re.compile(rf"^/markets/{_T}/orderbook$"), {"depth"}),
     (re.compile(r"^/series/KXBTC15M$"), set()),
+    (re.compile(r"^/series/fee_changes$"), {"series_ticker", "show_historical"}),
+    (re.compile(r"^/events/fee_changes$"), {"event_ticker"}),
     (re.compile(r"^/exchange/status$"), set()),
 ]
+_ALLOWED_COINBASE = [(re.compile(r"^/products/BTC-USD/ticker$"), set())]
+_EVENT = re.compile(r"^KXBTC15M-[A-Z0-9]+$")
 
 
 class ScopeError(ValueError):
     """Raised for any request outside the KXBTC15M public-GET allowlist."""
 
 
-def check_scope(path, params):
+def check_scope(path, params, host=config.KALSHI_HOST):
     params = params or {}
-    for rx, allowed in _ALLOWED:
+    if host == config.COINBASE_HOST:
+        table = _ALLOWED_COINBASE
+    elif host == config.KALSHI_HOST:
+        table = _ALLOWED
+    else:
+        raise ScopeError(f"host not allowed: {host}")
+    for rx, allowed in table:
         if rx.match(path):
             extra = set(params) - allowed
             if extra:
                 raise ScopeError(f"params not allowed for {path}: {sorted(extra)}")
-            if path == "/markets" and params.get("series_ticker") != config.SERIES_TICKER:
-                raise ScopeError("/markets must be filtered to series_ticker=KXBTC15M")
+            if path in ("/markets", "/series/fee_changes") and params.get("series_ticker") != config.SERIES_TICKER:
+                raise ScopeError(f"{path} must be filtered to series_ticker=KXBTC15M")
+            if path == "/events/fee_changes" and not _EVENT.match(str(params.get("event_ticker", ""))):
+                raise ScopeError("/events/fee_changes must name a KXBTC15M event")
             return
     raise ScopeError(f"path not in allowlist: {path}")
 
@@ -53,6 +65,7 @@ class Response:
     http_date_us: object = None
     headers: dict = field(default_factory=dict)
     error: object = None
+    host: str = config.KALSHI_HOST
 
     @property
     def ok(self):
@@ -60,7 +73,8 @@ class Response:
 
     @property
     def from_cache(self):
-        return "hit" in (self.headers.get("x-cache") or "").lower() or "age" in self.headers
+        age = self.headers.get("age")
+        return "hit" in (self.headers.get("x-cache") or "").lower() or (age is not None and age.isdigit() and int(age) > 0)
 
     @property
     def content_us(self):
@@ -102,8 +116,11 @@ def urllib_transport(url, headers, timeout_s):
 
 
 class KalshiPublicClient:
-    def __init__(self, base_url=config.BASE_URL, timeout_s=10.0, clock=now_us, transport=urllib_transport):
-        self.base_url = base_url.rstrip("/")
+    host = config.KALSHI_HOST
+    default_base_url = config.BASE_URL
+
+    def __init__(self, base_url=None, timeout_s=10.0, clock=now_us, transport=urllib_transport):
+        self.base_url = (base_url or self.default_base_url).rstrip("/")
         self.timeout_s = timeout_s
         self.clock = clock
         self.transport = transport
@@ -114,7 +131,7 @@ class KalshiPublicClient:
 
     def get(self, path, params=None):
         params = dict(params or {})
-        check_scope(path, params)
+        check_scope(path, params, self.host)
         url = self.base_url + path
         if params:
             url += "?" + urllib.parse.urlencode(sorted(params.items()))
@@ -129,4 +146,13 @@ class KalshiPublicClient:
         kept = {k: v for k, v in hdrs.items() if k in _KEEP_HEADERS}
         return Response(path=path, params=params, status=status, body_text=body, sent_us=sent,
                         recv_us=recv, http_date_us=http_date_to_us(hdrs.get("date")),
-                        headers=kept, error=err)
+                        headers=kept, error=err, host=self.host)
+
+
+class CoinbaseTickerClient(KalshiPublicClient):
+    """Coinbase Exchange public ticker. Labeled SPOT PROXY; never a settlement source."""
+    host = config.COINBASE_HOST
+    default_base_url = config.COINBASE_BASE_URL
+
+    def ticker(self):
+        return self.get("/products/BTC-USD/ticker")

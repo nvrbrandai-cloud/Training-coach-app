@@ -39,8 +39,9 @@ class StaleMissingTests(unittest.TestCase):
                          (us("2026-12-01T22:20:18.040Z"), us("2026-12-01T22:20:50.040Z")))
         self.assertEqual(compute_gaps(self.conn), [{"ticker": C, "start": "2026-12-01T22:20:18.040000Z",
                                                     "end": "2026-12-01T22:20:50.080000Z", "seconds": 32.04}])
-        # 15 failed cycles: 15 orderbook attempts + 3 list attempts (list cadence 10 s)
-        self.assertEqual(len(self.kinds("poll_error")), 18)
+        # 15 failed cycles: 15 orderbook + 3 list attempts (list cadence 10 s), plus 15 proxy attempts
+        ends = [json.loads(e["detail_json"])["endpoint"] for e in self.kinds("poll_error")]
+        self.assertEqual((ends.count("book"), ends.count("list"), ends.count("proxy")), (15, 3, 15))
 
     def test_http_500_produces_no_quote(self):
         e = self.kinds("http_error")
