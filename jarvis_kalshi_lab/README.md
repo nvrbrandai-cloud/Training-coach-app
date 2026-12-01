@@ -8,15 +8,18 @@ and **not implemented**.
 
 - Python standard library only (3.9+). Offline tests pass on CPython 3.9, 3.11, 3.12, 3.13 (Linux). Nothing to `pip install`.
 - SQLite storage. No keys, no orders, no paid feeds, no dashboard. Paper250 is not touched.
-- Network: Kalshi's public, unauthenticated `GET` endpoints only, at `https://api.elections.kalshi.com/trade-api/v2`.
-  - The client refuses any other path, any other series, and any parameter outside its allowlist.
-  - The allowlist is in [`jkl/kalshi_client.py`](jkl/kalshi_client.py).
+- Network: unauthenticated `GET` only, to two hosts, each with its own path allowlist in [`jkl/kalshi_client.py`](jkl/kalshi_client.py):
+  - `api.elections.kalshi.com/trade-api/v2`: Kalshi public market data, KXBTC15M only. **Kalshi is the only settlement source.**
+  - `api.exchange.coinbase.com/products/BTC-USD/ticker`: a BTC spot **proxy**, labeled as such. It is never official and never used to settle.
+    Skip it with `--no-proxy`.
 
 | Endpoint | Used for |
 |---|---|
 | `GET /markets?series_ticker=KXBTC15M&status=open&min_close_ts=<now>` | contract ID, cutoff, target, top-of-book + sizes, status. Polled every 10 s, and every cycle around a cutoff or while a target is unpublished (uncached list calls get rate-limited). |
 | `GET /markets/{ticker}/orderbook?depth=10` | **primary quote source**, every 2 s: full bid ladder on both sides (YES ask = 1 − best NO bid) |
 | `GET /markets/{ticker}` | settlement, polled every 5 s after cutoff until first observed |
+| `GET /series/KXBTC15M`, `GET /series/fee_changes`, `GET /events/fee_changes` | fee regime (`fee_type`, `fee_multiplier`, scheduled changes): series hourly, event once per new contract |
+| Coinbase `GET /products/BTC-USD/ticker` | spot proxy, every 2 s, at the end of each cycle |
 
 ## What gets recorded
 
@@ -28,8 +31,9 @@ and **not implemented**.
 | exchange timestamp | Kalshi's orderbook carries **no** quote timestamp. Instead we store the HTTP `Date` header (`http_date_us`, 1 s resolution) and `market.updated_time` (`exch_updated_us`, which is metadata time, **not** a quote time). |
 | UTC receipt time | `recv_us`, epoch microseconds, on every row. `recv_utc` is shown by the CLI. |
 | official settlement, first observed | `settlements`: written once, with `first_observed_us`. Kalshi's `settlement_ts` is stored but never used for visibility. |
-| spot proxy, labeled | `spot_proxy` table. It cannot be marked official and carries a "SPOT PROXY - not BRTI" label. Empty in M1. |
-| stale data / gaps | `quality_events`: `gap`, `poll_error`, `http_error`, `rate_limited`, `cached_response`, `clock_skew`, `target_missing`, `settlement_overdue`, `settlement_late`, `settlement_changed`, `rollover`, … |
+| spot proxy, labeled | `spot_proxy`: last-trade price, bid/ask, `source_ts_us` (Coinbase trade time), `recv_us`, `source_age_ms`. It can't be marked official and is labeled "SPOT PROXY". **Stale observations are rejected:** a tick > 3 s old at receipt, a source time > 2 s in our future, a tick older than the previous one, or a malformed payload is logged as `proxy_rejected` with a reason and never stored. |
+| fee regime | `fee_observations`: series fee type/multiplier and series/event fee changes, as published by Kalshi |
+| stale data / gaps | `quality_events`: `gap`, `proxy_gap`, `proxy_rejected`, `poll_error`, `http_error`, `rate_limited` (with endpoint), `cached_response`, `clock_skew`, `target_missing`, `settlement_overdue`, `settlement_late`, `settlement_changed`, `fee_regime_changed`, `fee_change_listed`, `rollover`, … |
 | raw evidence | `raw_responses`: every HTTP exchange verbatim (zlib-compressed) with a sha256 |
 
 **Never backfill, never expose early.** These are enforced in the database, not only in code.
@@ -53,14 +57,16 @@ py -3 --version                                    # 3.9 or newer
 # 1) Offline test suite (synthetic fixtures; no network)
 py -3 -m unittest discover -s tests -t . -v
 
-# 2) Live smoke test: 3 poll cycles against Kalshi's public API
+# 2) Live smoke test: 3 poll cycles against Kalshi's public API + the Coinbase proxy
 $env:JKL_LIVE = "1"; py -3 -m unittest tests.test_live -v; Remove-Item Env:JKL_LIVE
 
 # 3) Record live data (Ctrl+C to stop; omit --minutes to run until stopped)
 py -3 -m jkl collect --db data\kxbtc15m.sqlite --minutes 60
 
-# 4) Data-quality log and deterministic replay of what was recorded
-py -3 -m jkl quality --db data\kxbtc15m.sqlite --limit 100
+# 4) Data-quality log, run report, proxy-vs-official check, deterministic replay
+py -3 -m jkl quality     --db data\kxbtc15m.sqlite --limit 100
+py -3 -m jkl run-report  --db data\kxbtc15m.sqlite              # 429s by endpoint, rollover timing, backoff isolation
+py -3 -m jkl proxy-check --db data\kxbtc15m.sqlite --rounds     # proxy vs Kalshi official outcome, by distance from target
 py -3 -m jkl replay  --db data\kxbtc15m.sqlite --step 1 --out data\replay_steps.jsonl
 py -3 -m jkl replay  --db data\kxbtc15m.sqlite --start 2026-12-01T22:00:00Z --end 2026-12-01T22:30:00Z
 
@@ -74,7 +80,8 @@ py -3 -m jkl make-fixtures --out tests\fixtures
 ```
 
 `replay` prints a JSON summary with:
-- flag counts (`QUOTE_MISSING`, `QUOTE_STALE`, `TARGET_UNKNOWN`, `NO_CONTRACT`, `YES_BID_MISSING`, `YES_ASK_MISSING`),
+- flag counts (`QUOTE_MISSING`, `QUOTE_STALE`, `TARGET_UNKNOWN`, `NO_CONTRACT`, `YES_BID_MISSING`, `YES_ASK_MISSING`,
+  and, kept separate, `PROXY_MISSING` and `PROXY_STALE`, with proxy age measured from Coinbase's source time),
 - recomputed gaps,
 - settlement lags,
 - a `digest_sha256` of every step.
@@ -92,21 +99,24 @@ the live poller uses.
 | Fixture | Scenario |
 |---|---|
 | `rollover` | A closes 22:00:00 → B opens. B's target is published 3 s after open. A settles on time. |
-| `stale_missing` | 30 s network outage, an HTTP 500 on the orderbook, a one-sided book (no YES bids), and an HTTP 429. |
+| `stale_missing` | 30 s network outage, an HTTP 500 on the orderbook, a one-sided book (no YES bids), an HTTP 429, plus proxy faults: frozen feed, source clock ahead, a backwards tick, a malformed payload. |
 | `late_settlement` | D closes 22:45. Kalshi's `settlement_ts` says 22:45:06, but the API only returns the result at 22:52:00. It must stay invisible until then and be flagged late. |
+| `proxy_check` | Four collector sessions around four cutoffs: the proxy disagrees with the official outcome $3 from the target, agrees in two rounds, and has too few ticks in the fourth (excluded). |
 
 ## Layout
 
 ```
 jkl/config.py         thresholds (stale 10 s, gap 8 s, late settlement 120 s, book 2 s, list 10 s)
-jkl/kalshi_client.py  GET-only allowlisted client (no auth headers exist)
+jkl/kalshi_client.py  GET-only allowlisted clients: Kalshi + Coinbase ticker (no auth headers exist)
 jkl/parse.py          JSON -> normalized rows (field names from live responses)
 jkl/db.py             schema + append-only / no-backfill triggers
 jkl/collector.py      live poller and fixture ingestion (shared handler)
 jkl/replay.py         no-lookahead replay, gap recomputation, digest
+jkl/proxycheck.py     proxy vs Kalshi official outcome, bucketed by distance from target
+jkl/report.py         per-run report: endpoints, rollover timing, backoff isolation, proxy, fees
 jkl/sim.py            deterministic synthetic exchange + fixture builder
 jkl/cli.py            python -m jkl ...
-tests/                48 tests (47 offline + 1 live, opt-in)
+tests/                64 tests (63 offline + 1 live, opt-in)
 docs/MILESTONE2_DESIGN.md
 ```
 
