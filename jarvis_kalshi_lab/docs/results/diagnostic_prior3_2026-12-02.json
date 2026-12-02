@@ -1,0 +1,247 @@
+{
+  "mode": "diagnostic",
+  "label": "DIAGNOSTIC ONLY (pre-freeze rounds; not a result)",
+  "paper_only": "fake money; no orders were or can be placed",
+  "frozen": {
+    "frozen_at": "2026-12-02T01:47:41.899704Z",
+    "hash_mismatches": []
+  },
+  "data_span": [
+    "2026-12-01T23:46:47.231801Z",
+    "2026-12-02T00:31:46.472830Z"
+  ],
+  "rounds": {
+    "in_window_complete": 2,
+    "not_complete_excluded": 2,
+    "skipped": 0,
+    "skipped_by_reason": {},
+    "evaluated_no_signal": 0,
+    "orders": 2,
+    "traded": 1,
+    "order_not_filled": 1
+  },
+  "pnl": {
+    "base_cent_precision (reported)": {
+      "orders": 2,
+      "orders_filled": 1,
+      "orders_partial": 0,
+      "orders_unfilled": 1,
+      "fills": 1,
+      "contracts": 15,
+      "wins": 1,
+      "losses": 0,
+      "gross_pnl": "5.40",
+      "fees_net": "0.250000",
+      "rounding_rebates": "0.00",
+      "net_pnl": "5.15",
+      "vs_cash": "5.15",
+      "return_on_250_pct": "2.06",
+      "ending_equity": "255.15",
+      "max_drawdown": "0"
+    },
+    "base_0.0001_precision (secondary)": {
+      "orders": 2,
+      "orders_filled": 1,
+      "orders_partial": 0,
+      "orders_unfilled": 1,
+      "fills": 1,
+      "contracts": 15,
+      "wins": 1,
+      "losses": 0,
+      "gross_pnl": "5.40",
+      "fees_net": "0.242000",
+      "rounding_rebates": "0.0000",
+      "net_pnl": "5.1580",
+      "vs_cash": "5.1580",
+      "return_on_250_pct": "2.06",
+      "ending_equity": "255.1580",
+      "max_drawdown": "0"
+    },
+    "stress_cent_precision": {
+      "S1_worse_tick": {
+        "orders": 2,
+        "orders_filled": 1,
+        "orders_partial": 0,
+        "orders_unfilled": 1,
+        "fills": 1,
+        "contracts": 15,
+        "wins": 1,
+        "losses": 0,
+        "gross_pnl": "5.25",
+        "fees_net": "0.240000",
+        "rounding_rebates": "0.00",
+        "net_pnl": "5.01",
+        "vs_cash": "5.01",
+        "return_on_250_pct": "2.00",
+        "ending_equity": "255.01",
+        "max_drawdown": "0"
+      },
+      "S2_latency": {
+        "orders": 2,
+        "orders_filled": 1,
+        "orders_partial": 0,
+        "orders_unfilled": 1,
+        "fills": 1,
+        "contracts": 15,
+        "wins": 1,
+        "losses": 0,
+        "gross_pnl": "5.40",
+        "fees_net": "0.250000",
+        "rounding_rebates": "0.00",
+        "net_pnl": "5.15",
+        "vs_cash": "5.15",
+        "return_on_250_pct": "2.06",
+        "ending_equity": "255.15",
+        "max_drawdown": "0"
+      },
+      "S3_fees_x1.5": {
+        "orders": 2,
+        "orders_filled": 1,
+        "orders_partial": 0,
+        "orders_unfilled": 1,
+        "fills": 1,
+        "contracts": 15,
+        "wins": 1,
+        "losses": 0,
+        "gross_pnl": "5.40",
+        "fees_net": "0.370000",
+        "rounding_rebates": "0.00",
+        "net_pnl": "5.03",
+        "vs_cash": "5.03",
+        "return_on_250_pct": "2.01",
+        "ending_equity": "255.03",
+        "max_drawdown": "0"
+      },
+      "S4_half_size": {
+        "orders": 2,
+        "orders_filled": 1,
+        "orders_partial": 0,
+        "orders_unfilled": 1,
+        "fills": 1,
+        "contracts": 15,
+        "wins": 1,
+        "losses": 0,
+        "gross_pnl": "5.40",
+        "fees_net": "0.250000",
+        "rounding_rebates": "0.00",
+        "net_pnl": "5.15",
+        "vs_cash": "5.15",
+        "return_on_250_pct": "2.06",
+        "ending_equity": "255.15",
+        "max_drawdown": "0"
+      },
+      "S5_all": {
+        "orders": 2,
+        "orders_filled": 1,
+        "orders_partial": 0,
+        "orders_unfilled": 1,
+        "fills": 1,
+        "contracts": 15,
+        "wins": 1,
+        "losses": 0,
+        "gross_pnl": "5.25",
+        "fees_net": "0.360000",
+        "rounding_rebates": "0.00",
+        "net_pnl": "4.89",
+        "vs_cash": "4.89",
+        "return_on_250_pct": "1.96",
+        "ending_equity": "254.89",
+        "max_drawdown": "0"
+      }
+    },
+    "survives_worse_fills": true,
+    "survives_by_scenario": {
+      "S1_worse_tick": true,
+      "S2_latency": true,
+      "S3_fees_x1.5": true,
+      "S4_half_size": true
+    }
+  },
+  "probability": {
+    "samples": 6,
+    "rule": {
+      "brier": 0.014,
+      "log_loss": 0.0824
+    },
+    "market_mid_scoring_only": {
+      "brier": 0.0233,
+      "log_loss": 0.1281
+    },
+    "share_outside_bid_ask": 1.0
+  },
+  "first_checkpoint": {
+    "fills": 1,
+    "distinct_utc_days_with_orders": 1,
+    "required": {
+      "min_fills": 100,
+      "min_distinct_utc_days": 3
+    },
+    "met": false
+  },
+  "round_detail": [
+    {
+      "ticker": "KXBTC15M-26DEC011915-15",
+      "open": "2026-12-02T00:00:00.000000Z",
+      "close": "2026-12-02T00:15:00.000000Z",
+      "official_result": "yes",
+      "fee_multiplier": 1.0,
+      "eligible_decision_steps": 1,
+      "step_reasons": {},
+      "status": "order_not_filled",
+      "decision": {
+        "t": "2026-12-02T00:01:00.000000Z",
+        "side": "yes",
+        "limit": "0.71",
+        "qty": 14,
+        "p_yes": 0.7807,
+        "edge": 0.0562,
+        "S_proxy": 59672.61,
+        "K": 59618.27,
+        "tau_s": 840.0,
+        "sigma": 4.158072458197348e-05
+      },
+      "execution": {
+        "status": "no_liquidity_at_limit",
+        "fills": [],
+        "snapshot_recv": "2026-12-02T00:01:01.077213Z",
+        "skipped_ineligible": 0
+      }
+    },
+    {
+      "ticker": "KXBTC15M-26DEC011930-30",
+      "open": "2026-12-02T00:15:00.000000Z",
+      "close": "2026-12-02T00:30:00.000000Z",
+      "official_result": "no",
+      "fee_multiplier": 1.0,
+      "eligible_decision_steps": 137,
+      "step_reasons": {
+        "no_edge": 136
+      },
+      "status": "traded",
+      "decision": {
+        "t": "2026-12-02T00:18:16.000000Z",
+        "side": "no",
+        "limit": "0.65",
+        "qty": 15,
+        "p_yes": 0.2847,
+        "edge": 0.0494,
+        "S_proxy": 59702.43,
+        "K": 59754.82,
+        "tau_s": 704.0,
+        "sigma": 5.980593616697561e-05
+      },
+      "execution": {
+        "status": "filled",
+        "fills": [
+          [
+            15,
+            "0.64"
+          ]
+        ],
+        "snapshot_recv": "2026-12-02T00:18:17.741938Z",
+        "skipped_ineligible": 0
+      }
+    }
+  ],
+  "prior_holdout_evaluations_on_this_db": 0
+}

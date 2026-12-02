@@ -1,11 +1,95 @@
-# Verification log — milestone 1 (2026-12-01 / 02)
+# Verification log — milestones 1 and 2 (2026-12-01 / 02)
 
 Everything below ran in a Linux cloud sandbox. **Nothing was run in Windows PowerShell.**
 The README's PowerShell commands are direct translations of the commands that ran here.
 
+## 0. Milestone 2 — $250 PAPER test of frozen rule_v1 (fake money; no orders)
+
+**Order of operations:**
+1. Offline tests: 81 passed, 1 live test skipped.
+2. **Freeze** at `2026-12-02T01:47:41.899704Z`, commit `13753e8` pushed at that minute.
+   `rules/FROZEN.json` holds the sha256 of the rule (including the freshness limits), the fee file and the six code files.
+3. Recording continued to 03:38:30.
+4. Offline tests passed again, and the frozen hashes still matched (0 mismatches).
+5. **One** holdout evaluation (`prior_holdout_evaluations_on_this_db: 0`).
+
+Full output: [`results/holdout_rule_v1_2026-12-02.json`](results/holdout_rule_v1_2026-12-02.json).
+
+**Rounds:**
+- The holdout is the **6 rounds that opened 02:00–03:15 UTC**.
+- **Skipped: 0** (every round had an official Kalshi settlement and a recorded standard fee regime, quadratic × 1).
+- Excluded as incomplete: 1 (03:30, still open when recording ended).
+- Orders: 6 (one signal per round). **Filled: 3; not filled: 3**, all `no_liquidity_at_limit`.
+  In each miss the first eligible snapshot after the 1 s delay had no ask at or below the limit.
+
+**Result at cent precision (reported, conservative):**
+
+| | Paper $250 | Cash |
+|---|---:|---:|
+| Fills (orders filled / contracts) | **3** (3 / 43) | — |
+| Wins / losses (Kalshi official result) | 2 / 1 | — |
+| Gross P&L (before fees) | −$4.44 | $0 |
+| Fees (trade + rounding, net of rebates) | $0.61 | $0 |
+| **Net P&L after costs** | **−$5.05** (−2.02%) | **$0.00** |
+| Ending equity | $244.95 | $250.00 |
+| Max drawdown | $9.46 | $0 |
+
+At $0.0001 precision (secondary): net −$5.0357, fees $0.5957. The account type is not claimed.
+
+Per fill (hand-checked against the documented rounding):
+
+| Round | Order | Official | Debit | P&L |
+|---|---|---|---:|---:|
+| 02:45 | NO 12 @ $0.81 | NO | $9.85 | +$2.15 |
+| 03:00 | NO 19 @ $0.48 (limit $0.52) | YES | $9.46 | −$9.46 |
+| 03:15 | NO 12 @ $0.80 | NO | $9.74 | +$2.26 |
+
+**Worse fills (cent precision):**
+
+| Scenario | Net P&L | Notes |
+|---|---:|---|
+| S1: +1 tick | −$5.47 | |
+| S2: 3 s latency | −$11.83 | one more order filled, and lost |
+| S3: fees ×1.5 | −$5.35 | |
+| S4: half size | −$5.05 | no change |
+| S5: all combined | −$12.84 | |
+
+Survives worse fills: **no**. It was already negative in the base case.
+
+**Probability:** 17 checkpoint samples. Rule Brier 0.1144 vs market mid (scoring only) 0.1083.
+Log loss 0.347 vs 0.343. The rule was slightly worse than the market's own price.
+
+**Verdict:** no evidence of an edge. This is **3 fills on 1 day**, far short of the first checkpoint
+(≥ 100 fills over ≥ 3 days). A loss this size says as little as a gain would; it is noise-level.
+The design's standard-error note applies: about 50¢ per contract per fill.
+Observation only, **not** a reason to change rule_v1: all three YES signals missed because the ask moved
+above the limit within about 1.5 s. That looks like the market reacting before the order would have arrived.
+Any change means `rule_v2` and a fresh holdout.
+
+**Diagnostics only (pre-freeze, never counted):**
+[`results/diagnostic_prior3_2026-12-02.json`](results/diagnostic_prior3_2026-12-02.json) covers the three prior rounds (00:00, 00:15, 00:30):
+- 00:00 excluded: recording began 47 s after its entry window opened.
+- 00:15: a YES order didn't fill.
+- 00:30: NO 15 @ $0.64 won, net +$5.15 at cent precision.
+
+**Same holdout run, data quality:**
+- 429s by endpoint: list 140/717, book 47/3428, market 0/22, fees 0/13, proxy 0/3540.
+- Backoff isolation exercised live in all 187 rate-limit events; backoff respected.
+- Proxy: 3532 accepted, 8 rejected as stale.
+- Proxy vs official: 0 disagreements in 8 settled rounds (1 within $10 of target, 2 within $10–25).
+  Basis mean +$1.16, sd $3.03, max |$5.96|.
+
+**Fees:**
+- The formula `0.07 × multiplier × qty × price × (1 − price)` is **confirmed by you** from the official PDF, page 2.
+  I did not read the PDF myself (bot challenge).
+- Rounding follows `docs.kalshi.com/getting_started/fee_rounding`, including the per-order accumulator.
+  It is tested against your $0.49 fixture ($0.017493 fee; $0.5075 / $0.51) and the docs' two worked examples.
+- Each contract used its own recorded regime: series `quadratic` × 1, no series or event fee changes.
+
+
 ## 1. Offline test suite — RAN, passing
 
-`python -m unittest discover -s tests -t . -v` → **63 passed, 1 skipped**. The skipped one is the opt-in live test.
+`python -m unittest discover -s tests -t . -v` → **81 passed, 1 skipped** (63 at milestone 1). The skipped one is the opt-in live test.
 It ran on CPython **3.9, 3.11, 3.12, 3.13** (Linux).
 
 | Area | What the tests pin down |
@@ -118,4 +202,4 @@ P&L** until `rules/fees_verified.json` is committed; see `MILESTONE2_DESIGN.md` 
 - **Long-running behavior.** The longest run was 45 minutes (2.9 MB). Multi-hour or multi-day runs,
   sleep/resume, and long-run disk growth (about 90 MB/day extrapolated with the proxy on) were not measured.
 - **Exchange-side quote timestamps.** Kalshi's public orderbook has none (Date header and `updated_time` only).
-- **Any trading edge.** Milestone 2 is design only.
+- **Any trading edge.** The first holdout has 3 fills on 1 day (section 0); that cannot show or rule out an edge.
