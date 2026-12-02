@@ -84,6 +84,32 @@ py -3 -m jkl evaluate --db data\kxbtc15m.sqlite --mode holdout --rounds      # r
 py -3 -m jkl evaluate --db data\kxbtc15m.sqlite --mode diagnostic           # earlier rounds, never counted
 ```
 
+### Second paper test ("holdout2"): run it on an always-on Windows PC
+
+This is the same frozen `rule_v1` on new rounds: those that opened at or after **2026-12-02 03:30 UTC**.
+The first six holdout rounds stay separate, and a DB containing any of them is refused.
+The campaign stops by itself at **≥ 100 filled simulated orders over ≥ 3 UTC days**, or after **7 days**,
+whichever comes first. It then writes the final report next to the DB.
+While it runs it prints only recording health (hourly) and fill counts (every 6 h). Profit stays hidden
+until the stop condition. It uses public read-only data only: no keys, no orders.
+
+```powershell
+# once: get this branch
+git clone -b claude/happy-clarke-dey48k https://github.com/nvrbrandai-cloud/Training-coach-app.git
+cd Training-coach-app\jarvis_kalshi_lab
+
+# the one command: leave the window open; it stops by itself (Ctrl+C pauses, rerun to resume)
+py -3 -m jkl campaign run --db data\holdout2.sqlite
+
+# any time, from a second window: health + fill counts only (no profit)
+py -3 -m jkl campaign status --db data\holdout2.sqlite
+
+# after it stops (refused before): the final report, also saved as data\holdout2_report.json
+py -3 -m jkl campaign report --db data\holdout2.sqlite
+```
+
+Keep the PC awake (sleep creates gaps, which are logged, and rounds without fresh data are skipped).
+
 `evaluate --mode holdout` refuses to run if any frozen file (the rule, the fee file, or the code
 implementing them) changed after the freeze. Every evaluation is logged in the DB's `evaluations` table,
 and the report prints how many holdout looks came before it. P&L is reported at **cent** precision
@@ -128,10 +154,11 @@ jkl/fees.py           Kalshi fee model + documented rounding with the per-order 
 jkl/rule_v1.py        the frozen rule: sigma from the proxy, p_yes, edge after fees
 jkl/paper.py          paper execution (first eligible snapshot after the delay) + accounting
 jkl/evaluate.py       freeze, holdout gating, per-contract fee regime, stresses, report
+jkl/campaign.py       holdout2: self-stopping multi-day paper test; health + counts only until the stop
 rules/                rule_v1.json, fees_verified.json, FROZEN.json
 jkl/sim.py            deterministic synthetic exchange + fixture builder
 jkl/cli.py            python -m jkl ...
-tests/                82 tests (81 offline + 1 live, opt-in)
+tests/                90 tests (89 offline + 1 live, opt-in)
 docs/MILESTONE2_DESIGN.md
 ```
 
