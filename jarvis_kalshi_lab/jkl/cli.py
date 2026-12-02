@@ -105,6 +105,31 @@ def cmd_evaluate(args):
     print(json.dumps(r, indent=2, default=str))
 
 
+def cmd_campaign(args):
+    from . import campaign as cp
+    if args.action == "run":
+        try:
+            cp.run(args.db, args.rules, check_every_s=args.check_every_min * 60,
+                   progress_every_s=args.progress_every_h * 3600)
+        except KeyboardInterrupt:
+            print("stopped by user (Ctrl+C). Run the same command again to resume this campaign.")
+        return
+    conn = _db(args)
+    started = cp.init(conn)
+    cp.guard(conn, args.rules)
+    if args.action == "status":
+        from .timeutil import now_us
+        out = {"campaign": cp.CAMPAIGN, "health_last_hour": cp.health(conn, max(started, now_us() - 3600 * 10**6)),
+               "progress_counts_only": cp.progress(conn, args.rules, started)}
+        cp._check(conn, "status", out["progress_counts_only"])
+        print(json.dumps(out, indent=2))
+    else:
+        out = cp.report(conn, args.rules)
+        if not args.rounds:
+            out.pop("round_detail")
+        print(json.dumps(out, indent=2, default=str))
+
+
 def cmd_make_fixtures(args):
     from .sim import write_fixtures
     os.makedirs(args.out, exist_ok=True)
@@ -151,6 +176,14 @@ def main(argv=None):
     sp.add_argument("--rules", default="rules")
     sp.add_argument("--mode", choices=["holdout", "diagnostic"], default="holdout")
     sp.add_argument("--rounds", action="store_true", help="include per-round detail")
+    sp = add("campaign", cmd_campaign)
+    sp.add_argument("action", choices=["run", "status", "report"],
+                    help="run: collect until checkpoint or 7 days, then report; status: health + fill counts only; "
+                         "report: final report (refused before the stop condition)")
+    sp.add_argument("--rules", default="rules")
+    sp.add_argument("--check-every-min", type=float, default=60.0)
+    sp.add_argument("--progress-every-h", type=float, default=6.0)
+    sp.add_argument("--rounds", action="store_true")
     sp = add("make-fixtures", cmd_make_fixtures, db=False)
     sp.add_argument("--out", default=os.path.join("tests", "fixtures"))
     args = p.parse_args(argv)
