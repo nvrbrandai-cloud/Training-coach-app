@@ -3,6 +3,26 @@
 Everything below ran in a Linux cloud sandbox. **Nothing was run in Windows PowerShell.**
 The README's PowerShell commands are direct translations of the commands that ran here.
 
+## Holdout2 — second paper test of frozen rule_v1 (IN PROGRESS; profit hidden until the stop condition)
+
+- **Definition** (`jkl/campaign.py`):
+  - rounds that opened at or after 2026-12-02 03:30 UTC; the first six rounds are kept separate,
+    and a DB containing them is refused;
+  - stops at ≥ 100 filled simulated orders over ≥ 3 UTC days, or after 7 days;
+  - rule_v1 and its freeze are unchanged (0 hash mismatches).
+- **Offline:** 89 tests pass. 8 of them are new campaign tests, covering separation, freeze check,
+  counts-only progress, report refused before the stop condition, shortfall at 7 days, and the self-stopping runner.
+- **Live start in the cloud sandbox:** 2026-12-02T04:06:05Z.
+  - Health checks at 04:16, 04:26 and 04:36 were all OK: gaps 0 s / 16 s / 0 s; orderbook data under 2 s old.
+  - The first complete round (04:15) closed with its official settlement observed.
+  - Counts only: 1 round complete, 1 order, 0 filled, 1 missed, 0 skipped.
+- **This cloud run cannot be relied on for 3–7 days:**
+  - the container is temporary and reclaimed after inactivity or when the session ends;
+  - its data sits on non-durable scratch disk;
+  - a single background command is stopped after 2 hours.
+
+  It is a best-effort fallback only. The reliable path is the README's one command on an always-on PC.
+
 ## 0. Milestone 2 — $250 PAPER test of frozen rule_v1 (fake money; no orders)
 
 **Order of operations:**
