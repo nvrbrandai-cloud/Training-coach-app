@@ -154,7 +154,7 @@ def view_at(data, t, prev_t, cfg=config.DEFAULT):
         pprice, page, pflags = None, None, ("PROXY_MISSING",)
     else:
         pprice, page = p[2], round((t - p[1]) / S, 6)
-        pflags = ("PROXY_STALE",) if page > cfg.proxy_stale_s else ()
+        pflags = ("PROXY_STALE",) if page > cfg.proxy_decision_stale_s else ()
     return View(t, ticker, close, left, target, q, age, tuple(flags), data.settlements_between(prev_t, t),
                 pprice, page, pflags)
 

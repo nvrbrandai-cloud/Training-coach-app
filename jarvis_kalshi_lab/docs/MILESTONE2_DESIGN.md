@@ -36,9 +36,9 @@ At decision time `t`, use only data with `recv_us <= t` (milestone-1 replay enfo
 | symbol | definition |
 |---|---|
 | `K` | target for the current contract. Unknown target (`TARGET_UNKNOWN`) → no decision. |
-| `S` | price of the latest accepted proxy tick. Its source age at `t` must be ≤ 3 s; `PROXY_STALE` or `PROXY_MISSING` → no decision. |
+| `S` | price of the latest accepted proxy tick. Ticks are accepted only if ≤ 3 s old at receipt, and at `t` the tick's source age must be ≤ 5 s (acceptance limit + one poll interval). `PROXY_STALE` or `PROXY_MISSING` → no decision. |
 | `τ` | seconds until cutoff |
-| `σ` | realized volatility of 1-second log returns of the proxy over the trailing 900 s. Built on a 1-second grid by carrying forward the last accepted tick by receipt time (no lookahead). At least 600 grid points must have a tick ≤ 3 s old. Floor `σ_min = 2e-5` per √s. |
+| `σ` | realized volatility of 1-second log returns of the proxy over the trailing 900 s. Built on a 1-second grid by carrying forward the last accepted tick by receipt time (no lookahead). At least 600 grid points must have a tick ≤ 5 s old. Floor `σ_min = 2e-5` per √s. |
 | `τ_eff` | `(τ − 60) + 20` for τ ≥ 60. Settlement averages the final 60 s, and the variance of a 60 s Brownian average equals 20 s of point variance. |
 | `b` | proxy-to-index basis noise, fixed at `3e-5` (log units, ≈ $1.80 at $60k). The proxy-check basis table is reported next to it; `b` is **not** refit. |
 

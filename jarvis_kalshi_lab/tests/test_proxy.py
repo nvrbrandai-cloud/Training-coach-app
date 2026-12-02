@@ -81,6 +81,8 @@ class ProxyFreshnessTests(unittest.TestCase):
     def test_replay_ages_proxy_from_source_time_and_keeps_flags_separate(self):
         v = at(self.conn, "2026-12-01T22:21:19Z")
         self.assertEqual((v.flags, v.proxy_flags), ((), ()))
+        v = at(self.conn, "2026-12-01T22:21:22Z")
+        self.assertEqual(v.proxy_flags, ())                  # 4.3 s old: within the 5 s decision limit
         v = at(self.conn, "2026-12-01T22:21:26Z")
         self.assertEqual(v.proxy_flags, ("PROXY_STALE",))   # last good tick, aging; nothing newer was accepted
         self.assertEqual(v.flags, ())                       # Kalshi quote itself is fine

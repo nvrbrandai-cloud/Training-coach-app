@@ -26,7 +26,9 @@ class Config:
     clock_skew_warn_s: float = 2.0      # |our UTC - HTTP Date header| beyond this (+1s Date resolution)
     rate_limit_backoff_s: float = 5.0   # Kalshi docs: 429s carry no Retry-After
     proxy_enabled: bool = True
-    proxy_stale_s: float = 3.0          # reject a proxy tick whose source (last-trade) time is older than this
+    proxy_stale_s: float = 3.0          # ACCEPTANCE: reject a tick whose source (last-trade) time is older at receipt
+    proxy_decision_stale_s: float = 5.0  # REPLAY/DECISION: the latest accepted tick may be at most this old at time t
+                                         # (= acceptance limit + one 2 s poll interval; live: >5 s on 5 of 2699 steps)
     proxy_future_tolerance_s: float = 2.0  # reject a source time this far ahead of our receipt clock
     proxy_gap_after_s: float = 8.0
     proxy_window_s: float = 60.0        # settlement averages the last 60 s of BRTI; proxy check mirrors it

@@ -10,9 +10,9 @@ from tests.helpers import FIX, load
 # Pinned so the same digests must come out on Windows, macOS and Linux.
 EXPECTED_DIGESTS = {
     "rollover": "cde574388689367f0ae5c76214ddb17f7240f4cfcc9c0b834466b4bb0f9fb591",
-    "stale_missing": "d01290af4aca751bc3df48d4600e779d0fbf9924cbdd59337c3e9831c36036df",
-    "proxy_check": "e60c57cdc543bd75afd389972f6a5ae87f32c2158c4ae6b619004d805ba048a1",
-    "late_settlement": "64e5a916bfba048952ddd76675e03a93af13838c57435aa62991102f3afb16d7",
+    "stale_missing": "ae8c2eddba75466fb2746243bb83f3dff6342562df24511a22c980659fab6c1f",
+    "proxy_check": "52227ce991959a17e8b2233171eb1ea3372e2f7f5c859138c038a80581504eca",
+    "late_settlement": "1ae040a176a61ac6dd06db586bb23c1793eb456992ef7aa6d17607bda747bffb",
 }
 
 QCOLS = ("ticker, source, recv_us, latency_ms, http_date_us, exch_updated_us, status, yes_bid, yes_bid_size, "
