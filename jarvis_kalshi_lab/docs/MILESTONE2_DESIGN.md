@@ -1,4 +1,23 @@
-# Milestone 2 — design only (NOT implemented)
+# Milestone 2 — design (IMPLEMENTED 2026-12-02; frozen as rule_v1 at 2026-12-02T01:47:41Z)
+
+> **Status.** Implemented in `jkl/fees.py`, `jkl/rule_v1.py`, `jkl/paper.py` and `jkl/evaluate.py`.
+> Frozen with `rules/rule_v1.json`, `rules/fees_verified.json` and `rules/FROZEN.json`, which holds the
+> sha256 of those two files and of the six code files.
+>
+> The fee gate below is cleared by `rules/fees_verified.json`. You confirmed the 0.07 taker formula
+> from the official PDF, page 2; the agent did not read the PDF. Balance precision stays unknown,
+> so both precisions are computed and cents are reported.
+>
+> **Where the implementation pins down something this design left open** (all fixed before the freeze):
+> - **Diagnostic vs holdout.** A round is *diagnostic* if it opened before the freeze, including the round
+>   in progress at freeze time; *holdout* if it opened at or after. A round is excluded as incomplete
+>   if recording began after its entry window opened, or if it had not closed when the data ends.
+> - **One order per contract.** An order that doesn't fill is not retried.
+> - **Fill price.** The limit order fills at the book's ask when that is at or better than the limit
+>   (price improvement allowed). Contracts are integers: displayed sizes are floored.
+> - **Fee in the edge test.** The fee is `ceil_6dp(model fee for 1 contract)`. Actual P&L uses the
+>   full per-order accounting.
+> - **Rule constants and freshness limits** are exactly as written in `rules/rule_v1.json`.
 
 Goal: find out whether one simple, pre-declared BTC rule has an edge on KXBTC15M **after costs**,
 measured on rounds that did not exist when the rule was frozen. A $250 paper bankroll is compared

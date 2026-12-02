@@ -1,10 +1,11 @@
-# Jarvis Kalshi Lab — KXBTC15M (milestone 1: recorder + deterministic replay)
+# Jarvis Kalshi Lab — KXBTC15M (recorder, deterministic replay, $250 paper test)
 
 Question this lab exists to answer: **does a simple BTC signal have an edge on KXBTC15M after costs?**
 
-Milestone 1, in this folder, only records and replays data honestly. Milestone 2, the rule and the
-$250 paper test against cash, is designed in [`docs/MILESTONE2_DESIGN.md`](docs/MILESTONE2_DESIGN.md)
-and **not implemented**.
+- **Milestone 1** records and replays data honestly.
+- **Milestone 2** is a **paper-only** $250 test of one frozen rule (`rule_v1`) against holding cash.
+  It uses fake money and has no order path. It is specified in [`docs/MILESTONE2_DESIGN.md`](docs/MILESTONE2_DESIGN.md)
+  and frozen in [`rules/`](rules/). Results are in [`docs/VERIFICATION.md`](docs/VERIFICATION.md).
 
 - Python standard library only (3.9+). Offline tests pass on CPython 3.9, 3.11, 3.12, 3.13 (Linux). Nothing to `pip install`.
 - SQLite storage. No keys, no orders, no paid feeds, no dashboard. Paper250 is not touched.
@@ -77,7 +78,16 @@ py -3 -m jkl replay --db data\fx_rollover.sqlite
 
 # 6) Regenerate fixtures (must be byte-identical; the test suite checks this)
 py -3 -m jkl make-fixtures --out tests\fixtures
+
+# 7) Milestone 2 (paper only). rule_v1 is already frozen (rules\FROZEN.json); `freeze` refuses to run twice.
+py -3 -m jkl evaluate --db data\kxbtc15m.sqlite --mode holdout --rounds      # rounds opened after the freeze
+py -3 -m jkl evaluate --db data\kxbtc15m.sqlite --mode diagnostic           # earlier rounds, never counted
 ```
+
+`evaluate --mode holdout` refuses to run if any frozen file (the rule, the fee file, or the code
+implementing them) changed after the freeze. Every evaluation is logged in the DB's `evaluations` table,
+and the report prints how many holdout looks came before it. P&L is reported at **cent** precision
+(conservative), with $0.0001 as a secondary line. The account type is not claimed.
 
 `replay` prints a JSON summary with:
 - flag counts (`QUOTE_MISSING`, `QUOTE_STALE`, `TARGET_UNKNOWN`, `NO_CONTRACT`, `YES_BID_MISSING`, `YES_ASK_MISSING`,
@@ -114,9 +124,14 @@ jkl/collector.py      live poller and fixture ingestion (shared handler)
 jkl/replay.py         no-lookahead replay, gap recomputation, digest
 jkl/proxycheck.py     proxy vs Kalshi official outcome, bucketed by distance from target
 jkl/report.py         per-run report: endpoints, rollover timing, backoff isolation, proxy, fees
+jkl/fees.py           Kalshi fee model + documented rounding with the per-order accumulator (exact decimals)
+jkl/rule_v1.py        the frozen rule: sigma from the proxy, p_yes, edge after fees
+jkl/paper.py          paper execution (first eligible snapshot after the delay) + accounting
+jkl/evaluate.py       freeze, holdout gating, per-contract fee regime, stresses, report
+rules/                rule_v1.json, fees_verified.json, FROZEN.json
 jkl/sim.py            deterministic synthetic exchange + fixture builder
 jkl/cli.py            python -m jkl ...
-tests/                64 tests (63 offline + 1 live, opt-in)
+tests/                82 tests (81 offline + 1 live, opt-in)
 docs/MILESTONE2_DESIGN.md
 ```
 
