@@ -1,0 +1,16 @@
+{
+  "frozen_at_us": 1796176061899704,
+  "frozen_at_utc": "2026-12-02T01:47:41.899704Z",
+  "holdout": "rounds whose open_time >= frozen_at; earlier rounds are diagnostic only",
+  "rule": "rule_v1",
+  "sha256": {
+    "jkl/config.py": "0b4b134f5dcb7740b757c34967ad254d93b38f1245091269120880f7175cb9fb",
+    "jkl/evaluate.py": "5776f094755e1e255b306f79a087ebe6de567b8d03c288bc49dc4a851d364e26",
+    "jkl/fees.py": "d4c1ccba40ccef3e60fb9af112114ab87a25c5042e5449f50645e0145cac76da",
+    "jkl/paper.py": "54e3466175efe4798a857af447065c011410520567e651582d56a69effc17812",
+    "jkl/replay.py": "c29cb5633a79090e23ccc0f3f0dde6065e0f20eb760bedf670a4b01a3a88ba82",
+    "jkl/rule_v1.py": "64edcf6ac16e51513670df6c6395f8d5574b41430cd81fcd98ba95a8cb27a066",
+    "rules/fees_verified.json": "b60ab0003e48c1ead5f5263cf4330011a743c4884e2f576121f1037aa5c34978",
+    "rules/rule_v1.json": "d5ed8b974017dbbaae2aea3fd7a37fc4ffc346a6fba5c08ac0d077a8fc9e2bed"
+  }
+}

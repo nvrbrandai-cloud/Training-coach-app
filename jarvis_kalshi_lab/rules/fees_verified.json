@@ -1,0 +1,12 @@
+{
+  "formula": "model_fee = coefficient x fee_multiplier x quantity x price x (1 - price)",
+  "coefficient": "0.07",
+  "applies_to": "series with fee_type 'quadratic' (taker; no maker fees); fee_multiplier taken from each contract's recorded fee regime",
+  "source_url": "https://kalshi.com/docs/kalshi-fee-schedule.pdf",
+  "source_location": "page 2, General Trading Fees Table",
+  "evidence": "Confirmed by the user on 2026-12-02 from the official PDF. The agent could not fetch the PDF (Vercel bot challenge) and did not read it.",
+  "rounding_source": "https://docs.kalshi.com/getting_started/fee_rounding",
+  "rounding": "trade_fee = ceil_6dp(model_fee); balance aligned by floor to precision; per-order rounding accumulator with rebates in precision steps, capped so net fee >= 0",
+  "balance_precision": "unknown (account type not claimed); both computed: cent = $0.01 (reported, conservative) and direct = $0.0001",
+  "user_fixture": "one buy, 1 contract at $0.49, multiplier 1: trade fee $0.017493; debit $0.5075 at $0.0001, $0.51 at $0.01"
+}

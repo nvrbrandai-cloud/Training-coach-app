@@ -91,6 +91,20 @@ def cmd_run_report(args):
     print(json.dumps(run_report(_db(args), args.run_id), indent=2))
 
 
+def cmd_freeze(args):
+    from .evaluate import freeze
+    rec = freeze(args.rules)
+    print(json.dumps(rec, indent=2))
+
+
+def cmd_evaluate(args):
+    from .evaluate import evaluate
+    r = evaluate(_db(args), args.rules, mode=args.mode)
+    if not args.rounds:
+        r.pop("round_detail")
+    print(json.dumps(r, indent=2, default=str))
+
+
 def cmd_make_fixtures(args):
     from .sim import write_fixtures
     os.makedirs(args.out, exist_ok=True)
@@ -131,6 +145,12 @@ def main(argv=None):
     sp.add_argument("--rounds", action="store_true", help="include every round, not just the summary")
     sp = add("run-report", cmd_run_report)
     sp.add_argument("--run-id", type=int, default=None, help="default: the latest live run")
+    sp = add("freeze", cmd_freeze, db=False)
+    sp.add_argument("--rules", default="rules")
+    sp = add("evaluate", cmd_evaluate)
+    sp.add_argument("--rules", default="rules")
+    sp.add_argument("--mode", choices=["holdout", "diagnostic"], default="holdout")
+    sp.add_argument("--rounds", action="store_true", help="include per-round detail")
     sp = add("make-fixtures", cmd_make_fixtures, db=False)
     sp.add_argument("--out", default=os.path.join("tests", "fixtures"))
     args = p.parse_args(argv)

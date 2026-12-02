@@ -1,0 +1,51 @@
+{
+  "rule": "rule_v1",
+  "description": "p_yes = Phi( ln(S/K) / sqrt(sigma^2 * tau_eff + b^2) ); buy the side whose edge after fees >= threshold; hold to Kalshi's official settlement",
+  "series": "KXBTC15M",
+  "strike_type": "greater_or_equal",
+  "bankroll_usd": "250",
+  "freshness": {
+    "quote_stale_after_s": 10.0,
+    "proxy_accept_max_source_age_s": 3.0,
+    "proxy_decision_max_source_age_s": 5.0,
+    "execution_snapshot_max_content_age_s": 10.0
+  },
+  "signal": {
+    "entry_tau_min_s": 90,
+    "entry_tau_max_s": 840,
+    "decision_step_s": 1.0,
+    "sigma_window_s": 900,
+    "sigma_min_valid_points": 600,
+    "sigma_floor_per_sqrt_s": 2e-05,
+    "averaging_window_s": 60,
+    "averaging_equiv_s": 20,
+    "basis_noise_log": 3e-05,
+    "edge_threshold_usd": "0.04",
+    "fee_in_edge": "ceil_6dp(model_fee(1 contract, ask)) per contract"
+  },
+  "sizing": {
+    "max_cost_usd": "10",
+    "max_cost_fraction_of_equity": "0.04",
+    "equity": "250 + realized net P&L of positions whose official settlement is visible at decision time",
+    "integer_contracts": true,
+    "one_order_per_contract": true
+  },
+  "execution": {
+    "latency_s": 1.0,
+    "max_wait_after_arrival_s": 10.0,
+    "order": "immediate-or-cancel limit at the decision-time ask",
+    "snapshot": "the FIRST eligible orderbook snapshot with recv_us >= decision + latency; eligible = received before cutoff, content age <= 10 s, has a level on the side being bought; ineligible ones skipped; never interpolated; never combined",
+    "midpoint_fills": false
+  },
+  "settlement": "Kalshi official result only, booked at first_observed_us",
+  "probability_checkpoints_tau_s": [600, 300, 120],
+  "stress": {
+    "S1_worse_tick_usd": "0.01",
+    "S2_latency_s": 3.0,
+    "S3_fee_scale": "1.5",
+    "S4_size_fraction": "0.5",
+    "S5": "S1+S2+S3+S4"
+  },
+  "report_precision_primary": "cent",
+  "first_checkpoint": {"min_fills": 100, "min_distinct_utc_days": 3}
+}

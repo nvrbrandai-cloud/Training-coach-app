@@ -130,6 +130,16 @@ CREATE TABLE IF NOT EXISTS spot_proxy (
 );
 CREATE INDEX IF NOT EXISTS spot_proxy_by_time ON spot_proxy(source, recv_us);
 
+-- Every milestone-2 evaluation run against this database, so holdout looks are counted.
+CREATE TABLE IF NOT EXISTS evaluations (
+  eval_id      INTEGER PRIMARY KEY,
+  at_us        INTEGER NOT NULL,
+  mode         TEXT NOT NULL CHECK (mode IN ('holdout', 'diagnostic')),
+  frozen_at_us INTEGER,
+  hashes_json  TEXT NOT NULL,
+  summary_json TEXT NOT NULL
+);
+
 -- Fee regime as published by Kalshi's public API, recorded so P&L can prove which fees applied.
 CREATE TABLE IF NOT EXISTS fee_observations (
   fo_id          INTEGER PRIMARY KEY,
@@ -144,7 +154,7 @@ CREATE TABLE IF NOT EXISTS fee_observations (
 """
 
 _APPEND_ONLY = ["raw_responses", "contracts", "targets", "quotes", "settlements", "quality_events", "spot_proxy",
-                "fee_observations"]
+                "fee_observations", "evaluations"]
 
 
 def _triggers():
